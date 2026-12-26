@@ -1,0 +1,6 @@
+{
+  "name": "Ghost Request",
+  "description": "API execution intelligence platform for Node.js developers. Understand every request. Find every failure.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

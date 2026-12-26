@@ -1,0 +1,4 @@
+cd C:\Users\USER\Downloads\ghost-request
+npm run verify{
+  "git.ignoreLimitWarning": true
+}

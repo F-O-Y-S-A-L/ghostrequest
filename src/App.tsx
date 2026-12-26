@@ -1,0 +1,749 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ToastStack } from './components/ui/Toast';
+import { PREVIEW_TRACES } from './data/previewData';
+import { useAuth } from './hooks/useAuth';
+import { useRouter } from './hooks/useRouter';
+import { useWorkspaceState } from './hooks/useWorkspaceState';
+import { AppLayout } from './layouts/AppLayout';
+import { PublicFooter, PublicHeader } from './layouts/PublicHeader';
+import { AlertsPage } from './pages/AlertsPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ApiKeysPage } from './pages/ApiKeysPage';
+import { DocsPage, type DocSection } from './pages/DocsPage';
+import { ErrorDetailsPage } from './pages/ErrorDetailsPage';
+import { ErrorsPage } from './pages/ErrorsPage';
+import { FeedbackPage } from './pages/FeedbackPage';
+import { LandingPage } from './pages/LandingPage';
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
+import { LoginPage } from './pages/auth/LoginPage';
+import { RegisterPage } from './pages/auth/RegisterPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
+import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
+import { OnboardingPage } from './pages/OnboardingPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { TraceDetailsPage } from './pages/TraceDetailsPage';
+import { TraceExplorerPage } from './pages/TraceExplorerPage';
+import {
+  ApiClientError,
+  apiKeysApi,
+  deleteAccountPermanently,
+  deleteProjectPermanently,
+  projectsApi,
+  setAccessToken,
+  tracesApi,
+  type BackendApiKey,
+  type BackendProject,
+  type ProjectTraceStatsResponse,
+} from './services/apiClient';
+import type { ApiKey, Project, TraceTimeRange } from './types';
+
+function toUiProject(project: BackendProject): Project {
+  return {
+    id: project.id,
+    name: project.name,
+    slug: project.slug,
+    description: project.description,
+    framework: 'NestJS',
+    runtimeVersion: 'Node.js 22',
+    createdAt: project.createdAt,
+    environments: ['production', 'staging', 'development'],
+    retentionDays: project.traceRetentionDays ?? 30,
+    traceRetentionDays: project.traceRetentionDays ?? null,
+    sampleRatePercent: 100,
+    slowTraceThresholdMs: project.slowTraceThresholdMs ?? null,
+  };
+}
+
+function toUiApiKey(key: BackendApiKey): ApiKey {
+  return {
+    id: key.id,
+    projectId: key.projectId,
+    name: key.name,
+    environment: 'production',
+    prefix: key.prefix,
+    lastFour: key.lastFour,
+    status: key.status,
+    createdAt: key.createdAt,
+    lastUsedAt: key.lastUsedAt,
+    revokedAt: key.revokedAt ?? undefined,
+  };
+}
+
+export default function App() {
+  const { route, navigate } = useRouter();
+  const auth = useAuth();
+  const workspace = useWorkspaceState();
+
+  const [backendProjects, setBackendProjects] = useState<BackendProject[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [selectedBackendProjectId, setSelectedBackendProjectId] = useState<string>('');
+
+  const [backendKeys, setBackendKeys] = useState<BackendApiKey[]>([]);
+  const [keysLoading, setKeysLoading] = useState(false);
+  const [keysError, setKeysError] = useState<string | null>(null);
+
+  const [selectedEnvironment, setSelectedEnvironment] = useState<string>('all');
+  const [statsRange, setStatsRange] = useState<TraceTimeRange>('7d');
+  const [projectStats, setProjectStats] = useState<ProjectTraceStatsResponse | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  const loadProjects = useCallback(async () => {
+    if (!auth.isAuthenticated) {
+      setBackendProjects([]);
+      setSelectedBackendProjectId('');
+      setProjectsError(null);
+      return;
+    }
+    setProjectsLoading(true);
+    setProjectsError(null);
+    try {
+      const res = await projectsApi.list({ status: 'active', limit: 50 });
+      setBackendProjects(res.items);
+      setSelectedBackendProjectId((prev) =>
+        prev && res.items.some((p) => p.id === prev) ? prev : res.items[0]?.id ?? '',
+      );
+    } catch (err) {
+      setProjectsError(
+        err instanceof ApiClientError ? err.message : 'Unable to load projects.',
+      );
+    } finally {
+      setProjectsLoading(false);
+    }
+  }, [auth.isAuthenticated]);
+
+  const loadKeys = useCallback(async () => {
+    if (!auth.isAuthenticated || !selectedBackendProjectId) {
+      setBackendKeys([]);
+      setKeysError(null);
+      return;
+    }
+    setKeysLoading(true);
+    setKeysError(null);
+    try {
+      const list = await apiKeysApi.list(selectedBackendProjectId);
+      setBackendKeys(list);
+    } catch (err) {
+      setKeysError(
+        err instanceof ApiClientError ? err.message : 'Unable to load API keys.',
+      );
+    } finally {
+      setKeysLoading(false);
+    }
+  }, [auth.isAuthenticated, selectedBackendProjectId]);
+
+  const loadStats = useCallback(async () => {
+    if (!auth.isAuthenticated || !selectedBackendProjectId) {
+      setProjectStats(null);
+      setStatsError(null);
+      return;
+    }
+    const windowMs: Record<TraceTimeRange, number> = {
+      '1h': 60 * 60_000,
+      '24h': 24 * 60 * 60_000,
+      '7d': 7 * 24 * 60 * 60_000,
+      '30d': 30 * 24 * 60 * 60_000,
+    };
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const from = new Date(Date.now() - windowMs[statsRange]).toISOString();
+      const stats = await tracesApi.stats({
+        projectId: selectedBackendProjectId,
+        environment: selectedEnvironment === 'all' ? undefined : selectedEnvironment,
+        from,
+      });
+      setProjectStats(stats);
+    } catch (err) {
+      setStatsError(
+        err instanceof ApiClientError ? err.message : 'Unable to load project metrics.',
+      );
+    } finally {
+      setStatsLoading(false);
+    }
+  }, [auth.isAuthenticated, selectedBackendProjectId, selectedEnvironment, statsRange]);
+
+  useEffect(() => {
+    void loadProjects();
+  }, [loadProjects]);
+
+  useEffect(() => {
+    void loadKeys();
+  }, [loadKeys]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  // Returning authenticated users landing on bare root go straight to the dashboard.
+  useEffect(() => {
+    if (!auth.isCheckingSession && auth.isAuthenticated) {
+      const raw = window.location.hash;
+      if (raw === '' || raw === '#') {
+        navigate('/overview');
+      }
+    }
+  }, [auth.isCheckingSession, auth.isAuthenticated, navigate]);
+
+  const activeBackendProject =
+    backendProjects.find((p) => p.id === selectedBackendProjectId) ?? null;
+
+  const uiProjects = auth.isAuthenticated
+    ? backendProjects.map(toUiProject)
+    : workspace.projects;
+  const uiActiveProject = auth.isAuthenticated
+    ? activeBackendProject
+      ? toUiProject(activeBackendProject)
+      : null
+    : workspace.activeProject;
+  const uiProjectKeys = auth.isAuthenticated
+    ? backendKeys.map(toUiApiKey)
+    : workspace.projectApiKeys;
+  const activeUser = auth.user
+    ? {
+        name: auth.user.name,
+        email: auth.user.email,
+        role: auth.user.role,
+        organization: auth.user.organization,
+      }
+    : workspace.user;
+
+  const handleCreateBackendProject = async (input: {
+    name: string;
+    description?: string;
+  }) => {
+    const created = await projectsApi.create(input);
+    setBackendProjects((prev) => [created, ...prev]);
+    setSelectedBackendProjectId(created.id);
+    workspace.notify('Project created', `${created.name} saved to your workspace.`, 'success');
+    return created;
+  };
+
+  const handleArchiveBackendProject = async (projectId: string) => {
+    await projectsApi.archive(projectId);
+    setBackendProjects((prev) => prev.filter((p) => p.id !== projectId));
+    setSelectedBackendProjectId((prev) =>
+      prev === projectId ? backendProjects.find((p) => p.id !== projectId)?.id ?? '' : prev,
+    );
+    workspace.notify('Project archived', 'Soft-deleted and hidden from active projects.');
+  };
+
+  const handleGenerateBackendKey = async (projectId: string, name?: string) => {
+    const created = await apiKeysApi.generate(projectId, { name });
+    setBackendKeys((prev) => [created.apiKey, ...prev]);
+    workspace.notify('API key created', 'Copy it now. Full key is shown only once.', 'success');
+    return created;
+  };
+
+  const handleRevokeBackendKey = async (projectId: string, keyId: string) => {
+    const revoked = await apiKeysApi.revoke(projectId, keyId);
+    setBackendKeys((prev) => prev.map((k) => (k.id === keyId ? revoked : k)));
+    workspace.notify('API key revoked', 'The key is now permanently invalid.');
+  };
+
+  const handlePermanentDeleteProject = async (projectId: string) => {
+    await deleteProjectPermanently(projectId);
+    setBackendProjects((prev) => prev.filter((p) => p.id !== projectId));
+    setSelectedBackendProjectId((prev) =>
+      prev === projectId ? backendProjects.find((p) => p.id !== projectId)?.id ?? '' : prev,
+    );
+    workspace.notify(
+      'Project permanently deleted',
+      'Removed project and all associated API keys, traces, errors, alerts, and notifications.',
+      'success',
+    );
+  };
+
+  const handleDeleteAccount = async () => {
+    await deleteAccountPermanently();
+    setAccessToken(null);
+    auth.clearSession();
+    setBackendProjects([]);
+    setBackendKeys([]);
+    setSelectedBackendProjectId('');
+    setProjectStats(null);
+    workspace.notify('Account deleted', 'Your account and all associated data have been erased.');
+    navigate('/auth/register');
+  };
+
+  const handleSignOut = async () => {
+    await auth.logout();
+    setBackendProjects([]);
+    setBackendKeys([]);
+    setSelectedBackendProjectId('');
+    setProjectStats(null);
+    setSelectedEnvironment('all');
+    workspace.notify('Signed out', 'Your session has been revoked.');
+    navigate('/auth/login');
+  };
+
+  if (route.pattern === '/auth/login') {
+    return (
+      <>
+        <LoginPage
+          resetSuccess={route.query.reset === '1'}
+          onLogin={async (email, password) => {
+            await auth.login(email, password);
+            workspace.notify('Signed in', 'Authenticated with Ghost Request API.', 'success');
+          }}
+          onOAuthSuccess={async () => {
+            await auth.completeOAuthSession();
+            workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
+          }}
+          onNavigate={navigate}
+        />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+  if (route.pattern === '/auth/register') {
+    return (
+      <>
+        <RegisterPage
+          onRegister={async (input) => {
+            const res = await auth.register(input);
+            workspace.notify(
+              'Check your email',
+              res.emailSent
+                ? `We sent a 6-digit verification code to ${res.email}.`
+                : 'Account created. Configure SMTP to deliver verification codes.',
+              res.emailSent ? 'success' : 'neutral',
+            );
+            return res;
+          }}
+          onOAuthSuccess={async () => {
+            await auth.completeOAuthSession();
+            workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
+          }}
+          onNavigate={navigate}
+        />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+  if (route.pattern === '/auth/verify-email') {
+    const cooldownParam = Number(route.query.cooldown);
+    return (
+      <>
+        <VerifyEmailPage
+          initialEmail={route.query.email || ''}
+          initialCooldownSeconds={
+            Number.isFinite(cooldownParam) && cooldownParam > 0 ? cooldownParam : 60
+          }
+          emailDeliveryWarning={route.query.sent === '0'}
+          onVerify={async (email, code) => {
+            await auth.verifyEmail(email, code);
+            workspace.notify('Email verified', 'Your account is now active.', 'success');
+          }}
+          onNavigate={navigate}
+        />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+  if (route.pattern === '/auth/forgot-password') {
+    return (
+      <>
+        <ForgotPasswordPage onNavigate={navigate} />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+  if (route.pattern === '/auth/reset-password') {
+    return (
+      <>
+        <ResetPasswordPage
+          token={route.query.token || ''}
+          onResetComplete={() => {
+            workspace.notify(
+              'Password updated',
+              'All previous sessions were signed out. Please sign in again.',
+              'success',
+            );
+          }}
+          onNavigate={navigate}
+        />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+
+  const validDocSections: DocSection[] = [
+    'getting-started',
+    'sdk',
+    'investigation',
+    'api',
+    'privacy',
+    'operations',
+  ];
+  const docSection = validDocSections.includes(route.query.section as DocSection)
+    ? (route.query.section as DocSection)
+    : undefined;
+
+  if (route.pattern === '/') {
+    return (
+      <>
+        <LandingPage isAuthenticated={auth.isAuthenticated} onNavigate={navigate} />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+
+  if (route.pattern === '/docs' && !auth.isAuthenticated) {
+    return (
+      <div className="min-h-dvh bg-canvas text-ink flex flex-col">
+        <PublicHeader
+          isAuthenticated={false}
+          onNavigate={navigate}
+          activePage="docs"
+        />
+        <main className="flex-1 mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+          <DocsPage initialSection={docSection} onNavigate={navigate} />
+        </main>
+        <PublicFooter onNavigate={navigate} />
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </div>
+    );
+  }
+
+  // Honest remaining count derived from real backend state when signed in
+  const onboardingRemaining = auth.isAuthenticated
+    ? [
+        true, // account
+        backendProjects.length > 0, // project
+        backendKeys.some((k) => k.status === 'active'), // active API key
+        Boolean(projectStats?.hasTelemetry), // verified real telemetry
+      ].filter((done) => !done).length
+    : workspace.onboardingSteps.filter((s) => !s.completed).length;
+
+  const getBreadcrumb = (): string[] => {
+    switch (route.pattern) {
+      case '/overview':
+        return ['Workspace', 'Overview'];
+      case '/traces':
+        return ['Workspace', 'Trace Explorer'];
+      case '/traces/:id':
+        return ['Trace Explorer', route.params.id ?? 'Details'];
+      case '/errors':
+        return ['Workspace', 'Errors'];
+      case '/errors/:id':
+        return ['Errors', route.params.id ? route.params.id.slice(0, 10) : 'Details'];
+      case '/analytics':
+        return ['Workspace', 'Analytics'];
+      case '/alerts':
+        return ['Workspace', 'Alerts'];
+      case '/onboarding':
+        return ['Workspace', 'Onboarding'];
+      case '/docs':
+        return ['Workspace', 'Documentation'];
+      case '/feedback':
+        return ['Workspace', 'Beta Feedback'];
+      case '/projects':
+        return ['Workspace', 'Projects'];
+      case '/projects/:id': {
+        const proj = uiProjects.find((p) => p.id === route.params.id);
+        return ['Projects', proj?.name ?? 'Details'];
+      }
+      case '/api-keys':
+        return ['Workspace', 'API Keys'];
+      case '/settings':
+        return ['Workspace', 'Settings'];
+      default:
+        return ['Workspace', 'Overview'];
+    }
+  };
+
+  const renderPage = () => {
+    switch (route.pattern) {
+      case '/traces':
+        return (
+          <TraceExplorerPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            availableServices={projectStats?.services ?? []}
+            availableEnvironments={Array.from(
+              new Set([
+                'production',
+                'staging',
+                'development',
+                ...(projectStats?.environments ?? []),
+              ]),
+            )}
+            previewTraces={workspace.visibleTraces}
+            density={workspace.preferences.density}
+            timezone={workspace.preferences.timezone}
+            showPreviewData={workspace.preferences.showPreviewData}
+            onEnablePreviewData={() =>
+              workspace.updatePreferences({ showPreviewData: true })
+            }
+            onNavigate={navigate}
+          />
+        );
+
+      case '/traces/:id': {
+        const rawTraceId = decodeURIComponent(route.params.id ?? '');
+        const match =
+          PREVIEW_TRACES.find((t) => t.id === rawTraceId) ?? null;
+        return (
+          <TraceDetailsPage
+            key={`${selectedBackendProjectId}-${rawTraceId}`}
+            isAuthenticated={auth.isAuthenticated}
+            projectId={selectedBackendProjectId}
+            traceId={rawTraceId}
+            previewTrace={match}
+            timezone={workspace.preferences.timezone}
+            autoExpandErrors={workspace.preferences.autoExpandErrors}
+            onNavigate={navigate}
+          />
+        );
+      }
+
+      case '/errors':
+        return (
+          <ErrorsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/errors/:id':
+        return (
+          <ErrorDetailsPage
+            key={`${selectedBackendProjectId}-${route.params.id ?? ''}`}
+            isAuthenticated={auth.isAuthenticated}
+            projectId={selectedBackendProjectId}
+            errorId={decodeURIComponent(route.params.id ?? '')}
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/analytics':
+        return (
+          <AnalyticsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/alerts':
+        return (
+          <AlertsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/onboarding':
+        return (
+          <OnboardingPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            projectApiKeys={uiProjectKeys}
+            hasReceivedTelemetry={Boolean(projectStats?.hasTelemetry)}
+            telemetryTraceCount={projectStats?.total ?? 0}
+            checkingConnection={statsLoading}
+            onCheckConnection={() => void loadStats()}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/docs':
+        return <DocsPage initialSection={docSection} onNavigate={navigate} />;
+
+      case '/feedback':
+        return (
+          <FeedbackPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            projects={uiProjects}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/projects':
+      case '/projects/:id':
+        return (
+          <ProjectsPage
+            isAuthenticated={auth.isAuthenticated}
+            isLoading={projectsLoading}
+            error={projectsError}
+            projects={backendProjects}
+            activeProjectId={selectedBackendProjectId}
+            selectedProjectId={route.pattern === '/projects/:id' ? route.params.id : null}
+            onSelectProject={setSelectedBackendProjectId}
+            onCreateProject={handleCreateBackendProject}
+            onArchiveProject={handleArchiveBackendProject}
+            onRetry={() => void loadProjects()}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/api-keys':
+        return (
+          <ApiKeysPage
+            isAuthenticated={auth.isAuthenticated}
+            isLoading={keysLoading}
+            error={keysError}
+            activeProject={activeBackendProject}
+            keys={backendKeys}
+            onGenerateKey={handleGenerateBackendKey}
+            onRevokeKey={handleRevokeBackendKey}
+            onRetry={() => void loadKeys()}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/settings':
+        return (
+          <SettingsPage
+            isAuthenticated={auth.isAuthenticated}
+            user={activeUser}
+            activeProject={uiActiveProject}
+            preferences={workspace.preferences}
+            onUpdateUser={workspace.updateUserProfile}
+            onUpdateProject={(id, patch) => {
+              if (auth.isAuthenticated && activeBackendProject?.id === id) {
+                void projectsApi
+                  .update(id, {
+                    name: patch.name,
+                    description: patch.description,
+                    slowTraceThresholdMs: patch.slowTraceThresholdMs,
+                    traceRetentionDays: patch.traceRetentionDays,
+                  })
+                  .then((updated) => {
+                    setBackendProjects((prev) =>
+                      prev.map((p) => (p.id === id ? updated : p)),
+                    );
+                    workspace.notify(
+                      'Project settings saved',
+                      'Updated on the Ghost Request backend.',
+                      'success',
+                    );
+                  })
+                  .catch((err) => {
+                    workspace.notify(
+                      'Update failed',
+                      err instanceof ApiClientError ? err.message : 'Unable to save project.',
+                      'error',
+                    );
+                  });
+              } else {
+                workspace.updateProject(id, patch);
+              }
+            }}
+            onDeleteProject={(id) => {
+              if (auth.isAuthenticated) {
+                void handleArchiveBackendProject(id);
+              } else {
+                workspace.deleteProject(id);
+              }
+            }}
+            onPermanentDeleteProject={
+              auth.isAuthenticated ? handlePermanentDeleteProject : undefined
+            }
+            onDeleteAccount={auth.isAuthenticated ? handleDeleteAccount : undefined}
+            onUpdatePreferences={workspace.updatePreferences}
+            onResetWorkspace={workspace.resetPreviewWorkspace}
+          />
+        );
+
+      case '/overview':
+      default:
+        return (
+          <OverviewPage
+            isAuthenticated={auth.isAuthenticated}
+            user={activeUser}
+            projects={uiProjects}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            onSelectProject={
+              auth.isAuthenticated
+                ? setSelectedBackendProjectId
+                : workspace.setActiveProjectId
+            }
+            stats={projectStats}
+            statsLoading={statsLoading}
+            statsError={statsError}
+            statsRange={statsRange}
+            onChangeStatsRange={setStatsRange}
+            onRetryStats={() => void loadStats()}
+            previewTraces={workspace.visibleTraces}
+            onboardingSteps={workspace.onboardingSteps}
+            preferences={workspace.preferences}
+            onTogglePreviewData={() =>
+              workspace.updatePreferences({
+                showPreviewData: !workspace.preferences.showPreviewData,
+              })
+            }
+            onNavigate={navigate}
+          />
+        );
+    }
+  };
+
+  const isFullBleedRoute =
+    route.pattern === '/traces' || route.pattern === '/traces/:id';
+
+  return (
+    <>
+      <AppLayout
+        currentPattern={route.pattern}
+        breadcrumb={getBreadcrumb()}
+        projects={uiProjects}
+        activeProject={uiActiveProject}
+        activeEnvironment={
+          auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+        }
+        availableEnvironments={projectStats?.environments ?? []}
+        onSelectProject={
+          auth.isAuthenticated
+            ? setSelectedBackendProjectId
+            : workspace.setActiveProjectId
+        }
+        onSelectEnvironment={
+          auth.isAuthenticated
+            ? setSelectedEnvironment
+            : (env) => workspace.setActiveEnvironment(env as typeof workspace.activeEnvironment)
+        }
+        onNavigate={navigate}
+        user={activeUser}
+        isAuthenticated={auth.isAuthenticated}
+        onSignOut={() => void handleSignOut()}
+        onboardingRemaining={onboardingRemaining}
+        theme={workspace.preferences.theme}
+        onToggleTheme={() =>
+          workspace.updatePreferences({
+            theme: workspace.preferences.theme === 'dark' ? 'light' : 'dark',
+          })
+        }
+        fullBleed={isFullBleedRoute}
+      >
+        {renderPage()}
+      </AppLayout>
+      <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+    </>
+  );
+}

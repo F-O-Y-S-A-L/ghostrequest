@@ -1,0 +1,142 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  --color-canvas: var(--gr-canvas);
+  --color-surface: var(--gr-surface);
+  --color-surface-elevated: var(--gr-surface-elevated);
+  --color-surface-hover: var(--gr-surface-hover);
+  --color-line: var(--gr-line);
+  --color-line-strong: var(--gr-line-strong);
+  --color-ink: var(--gr-ink);
+  --color-ink-secondary: var(--gr-ink-secondary);
+  --color-ink-muted: var(--gr-ink-muted);
+  --color-accent: var(--gr-accent);
+  --color-accent-hover: var(--gr-accent-hover);
+  --color-accent-subtle: var(--gr-accent-subtle);
+  --color-accent-ink: var(--gr-accent-ink);
+  --color-status-ok: var(--gr-status-ok);
+  --color-status-ok-bg: var(--gr-status-ok-bg);
+  --color-status-warn: var(--gr-status-warn);
+  --color-status-warn-bg: var(--gr-status-warn-bg);
+  --color-status-err: var(--gr-status-err);
+  --color-status-err-bg: var(--gr-status-err-bg);
+}
+
+:root {
+  color-scheme: light;
+  --gr-canvas: #FAFAFA;
+  --gr-surface: #FFFFFF;
+  --gr-surface-elevated: #F4F4F5;
+  --gr-surface-hover: #ECECEF;
+  --gr-line: #E4E4E7;
+  --gr-line-strong: #D4D4D8;
+  --gr-ink: #09090B;
+  --gr-ink-secondary: #52525B;
+  --gr-ink-muted: #6E6E78;
+  --gr-accent: #2563EB;
+  --gr-accent-hover: #1D4ED8;
+  --gr-accent-subtle: rgba(37, 99, 235, 0.08);
+  --gr-accent-ink: #FFFFFF;
+  --gr-status-ok: #15803D;
+  --gr-status-ok-bg: rgba(21, 128, 61, 0.09);
+  --gr-status-warn: #B45309;
+  --gr-status-warn-bg: rgba(180, 83, 9, 0.09);
+  --gr-status-err: #B91C1C;
+  --gr-status-err-bg: rgba(185, 28, 28, 0.09);
+}
+
+.dark {
+  color-scheme: dark;
+  --gr-canvas: #0A0A0B;
+  --gr-surface: #111113;
+  --gr-surface-elevated: #18181B;
+  --gr-surface-hover: #202024;
+  --gr-line: #232327;
+  --gr-line-strong: #323238;
+  --gr-ink: #EDEDEF;
+  --gr-ink-secondary: #A1A1AA;
+  --gr-ink-muted: #7C7C86;
+  --gr-accent: #3B82F6;
+  --gr-accent-hover: #60A5FA;
+  --gr-accent-subtle: rgba(59, 130, 246, 0.12);
+  --gr-accent-ink: #FFFFFF;
+  --gr-status-ok: #4ADE80;
+  --gr-status-ok-bg: rgba(34, 197, 94, 0.12);
+  --gr-status-warn: #FBBF24;
+  --gr-status-warn-bg: rgba(245, 158, 11, 0.12);
+  --gr-status-err: #F87171;
+  --gr-status-err-bg: rgba(239, 68, 68, 0.12);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--gr-canvas);
+    color: var(--gr-ink);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100dvh;
+    overflow-x: hidden;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gr-accent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Restrained scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--gr-line-strong);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--gr-ink-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
