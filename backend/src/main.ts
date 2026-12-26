@@ -4,9 +4,15 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import express from 'express';
-import helmet from 'helmet';
+import * as helmetNamespace from 'helmet';
 import { AppModule } from './app.module.js';
 import type { AppConfig } from './config/app.config.js';
+
+type HelmetFactory = typeof helmetNamespace.default;
+const helmet: HelmetFactory =
+  typeof (helmetNamespace as unknown) === 'function'
+    ? (helmetNamespace as unknown as HelmetFactory)
+    : helmetNamespace.default;
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
