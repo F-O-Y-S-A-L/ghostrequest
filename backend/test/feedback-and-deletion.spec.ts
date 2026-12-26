@@ -72,7 +72,7 @@ describe('Phase 8 Beta Feedback & Cascading Data Deletion', () => {
   });
 
   afterEach(async () => {
-    const db = connection.db;
+    const db = connection?.db;
     if (db) {
       const collections = await db.collections();
       await Promise.all(collections.map((c) => c.deleteMany({})));

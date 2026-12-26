@@ -98,6 +98,16 @@ describe('RetentionService (MongoDB coordinated cleanup)', () => {
   });
 
   afterEach(async () => {
+    if (
+      !projectModel ||
+      !traceModel ||
+      !spanModel ||
+      !errorGroupModel ||
+      !errorOccurrenceModel ||
+      !notificationModel
+    ) {
+      return;
+    }
     await Promise.all([
       projectModel.deleteMany({}),
       traceModel.deleteMany({}),
