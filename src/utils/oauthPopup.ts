@@ -9,9 +9,22 @@ export type OAuthCallbackMessage =
  * Uses the current runtime origin and, when configured as an absolute URL, the API base origin.
  * Never hardcodes localhost or production domains.
  */
+export function extractOAuthCallbackOrigin(authUrl: string): string | undefined {
+  try {
+    const redirectUri = new URL(authUrl).searchParams.get('redirect_uri');
+    if (!redirectUri) return undefined;
+    const parsed = new URL(redirectUri);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getAllowedOAuthOrigins(
   windowOrigin: string,
   apiBaseUrl?: string,
+  callbackOrigin?: string,
 ): string[] {
   const origins = new Set<string>();
   if (windowOrigin && windowOrigin !== 'null') {
@@ -26,6 +39,20 @@ export function getAllowedOAuthOrigins(
       }
     } catch {
       // Ignore malformed API base URLs and fall back to window origin only.
+    }
+  }
+  const trimmedCallback = callbackOrigin?.trim();
+  if (
+    trimmedCallback &&
+    (trimmedCallback.startsWith('http://') || trimmedCallback.startsWith('https://'))
+  ) {
+    try {
+      const origin = new URL(trimmedCallback).origin;
+      if (origin && origin !== 'null') {
+        origins.add(origin);
+      }
+    } catch {
+      // Ignore malformed callback origins.
     }
   }
   return Array.from(origins);

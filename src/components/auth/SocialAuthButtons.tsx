@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ApiClientError, authApi, getApiBaseUrl } from '../../services/apiClient';
 import {
+  extractOAuthCallbackOrigin,
   getAllowedOAuthOrigins,
   getPopupWindowFeatures,
   isPopupClosed,
@@ -56,6 +57,7 @@ export function SocialAuthButtons({
 }: SocialAuthButtonsProps) {
   const [activeProvider, setActiveProvider] = useState<Provider | null>(null);
   const popupRef = useRef<Window | null>(null);
+  const callbackOriginRef = useRef<string | undefined>(undefined);
   const pollTimerRef = useRef<number | null>(null);
   const attemptIdRef = useRef(0);
   const settledRef = useRef(true);
@@ -88,6 +90,7 @@ export function SocialAuthButtons({
       stopPolling();
       const popup = popupRef.current;
       popupRef.current = null;
+      callbackOriginRef.current = undefined;
       if (shouldClose) {
         closePopupSafely(popup);
       }
@@ -126,7 +129,17 @@ export function SocialAuthButtons({
     mountedRef.current = true;
 
     const handleMessage = (event: MessageEvent) => {
-      const allowedOrigins = getAllowedOAuthOrigins(window.location.origin, getApiBaseUrl());
+      let apiBaseUrl: string | undefined;
+      try {
+        apiBaseUrl = getApiBaseUrl();
+      } catch {
+        apiBaseUrl = undefined;
+      }
+      const allowedOrigins = getAllowedOAuthOrigins(
+        window.location.origin,
+        apiBaseUrl,
+        callbackOriginRef.current,
+      );
       const message = parseOAuthCallbackMessage(event, popupRef.current, allowedOrigins);
       if (!message) return;
 
@@ -196,6 +209,7 @@ export function SocialAuthButtons({
         return;
       }
 
+      callbackOriginRef.current = extractOAuthCallbackOrigin(url);
       popup.location.replace(url);
 
       pollTimerRef.current = window.setInterval(() => {

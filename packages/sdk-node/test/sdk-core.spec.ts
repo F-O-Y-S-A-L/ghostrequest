@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import { resolveConfig, resolveIngestUrl } from '../src/config.js';
 import { GhostRequest, GhostRequestConfigError, type TelemetryEvent } from '../src/index.js';
 
 const VALID_KEY = 'gr_a1b2c3d4_testsecretvalue1234567890';
@@ -21,6 +22,35 @@ function createCapturingFetch() {
 }
 
 describe('GhostRequest Core SDK', () => {
+  const savedEndpoint = process.env.GHOST_REQUEST_ENDPOINT;
+
+  afterEach(() => {
+    if (savedEndpoint === undefined) {
+      delete process.env.GHOST_REQUEST_ENDPOINT;
+    } else {
+      process.env.GHOST_REQUEST_ENDPOINT = savedEndpoint;
+    }
+  });
+
+  it('normalizes trailing slashes, duplicate /api/v1 prefixes, and GHOST_REQUEST_ENDPOINT', () => {
+    expect(resolveIngestUrl('http://localhost:4000/')).toBe(
+      'http://localhost:4000/api/v1/ingest/events',
+    );
+    expect(resolveIngestUrl('https://ghostrequest-backend.vercel.app/api/v1/api/v1/')).toBe(
+      'https://ghostrequest-backend.vercel.app/api/v1/ingest/events',
+    );
+    expect(
+      resolveIngestUrl(
+        'https://ghostrequest-backend.vercel.app/api/v1/ingest/events/ingest/events/',
+      ),
+    ).toBe('https://ghostrequest-backend.vercel.app/api/v1/ingest/events');
+
+    process.env.GHOST_REQUEST_ENDPOINT = 'http://localhost:4000/api/v1/';
+    expect(resolveConfig({ apiKey: VALID_KEY, serviceName: 'env-svc' }).ingestUrl).toBe(
+      'http://localhost:4000/api/v1/ingest/events',
+    );
+  });
+
   it('validates configuration and never leaks apiKey in error messages', () => {
     expect(() => new GhostRequest({ apiKey: '', serviceName: 'api' })).toThrow(
       GhostRequestConfigError,
@@ -74,7 +104,7 @@ describe('GhostRequest Core SDK', () => {
     const { batches, fetchImpl } = createCapturingFetch();
     const ghost = new GhostRequest({
       apiKey: VALID_KEY,
-      endpoint: 'https://ingest.example.com',
+      endpoint: 'https://ghostrequest-backend.vercel.app',
       serviceName: 'orders-api',
       environment: 'production',
       flushInterval: 60_000,
@@ -91,7 +121,7 @@ describe('GhostRequest Core SDK', () => {
     await ghost.shutdown();
 
     expect(batches).toHaveLength(1);
-    expect(batches[0].url).toBe('https://ingest.example.com/api/v1/ingest/events');
+    expect(batches[0].url).toBe('https://ghostrequest-backend.vercel.app/api/v1/ingest/events');
     const event = batches[0].events[0];
     expect(event.schemaVersion).toBe('1.0');
     expect(event.eventId).toMatch(/^evt_/);

@@ -73,7 +73,7 @@ jobs:
           MONGO_ROOT_USER: ci_user
           MONGO_ROOT_PASSWORD: ci_password_placeholder
           MONGODB_URI: mongodb://ci_user:ci_password_placeholder@mongo:27017/ghost-request?authSource=admin
-          CORS_ORIGINS: https://app.example.com
+          CORS_ORIGINS: https://ghostrequest.vercel.app
           JWT_ACCESS_SECRET: ci_access_secret_minimum_32_characters_long
           JWT_REFRESH_SECRET: ci_refresh_secret_minimum_32_characters_long
         run: docker compose config >/dev/null

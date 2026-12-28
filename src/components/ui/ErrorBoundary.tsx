@@ -1,4 +1,5 @@
-import { Component, type ReactNode } from 'react';
+
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
@@ -9,7 +10,10 @@ interface ErrorBoundaryState {
   hasError: boolean;
 }
 
-export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+export class ErrorBoundary extends Component<
+  ErrorBoundaryProps,
+  ErrorBoundaryState
+> {
   state: ErrorBoundaryState = {
     hasError: false,
   };
@@ -17,9 +21,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   static getDerivedStateFromError(): ErrorBoundaryState {
     return { hasError: true };
   }
-componentDidCatch(): void {
-  // Deliberately avoid printing stack traces or sensitive runtime details to the UI.
-}
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[Ghost Request] React rendering error:', error);
+    console.error('[Ghost Request] Component stack:', info.componentStack);
+  }
 
   private handleReload = () => {
     window.location.reload();
@@ -35,15 +41,19 @@ componentDidCatch(): void {
                 <AlertTriangle className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h1 className="text-[16px] font-semibold text-ink">Something went wrong</h1>
+                <h1 className="text-[16px] font-semibold text-ink">
+                  Something went wrong
+                </h1>
                 <p className="text-[13px] text-ink-secondary">
                   Ghost Request hit an unexpected display error.
                 </p>
               </div>
             </div>
+
             <p className="text-[13px] text-ink-muted leading-relaxed">
               Your project data and traces are safe. Reload the page to restore the workspace.
             </p>
+
             <div className="flex justify-end pt-1">
               <button
                 type="button"

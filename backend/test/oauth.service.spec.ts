@@ -48,7 +48,8 @@ describe('OAuthService', () => {
   beforeEach(() => {
     stateStore = [];
     configValues = {
-      appUrl: 'https://app.ghostrequest.example',
+      appUrl: 'https://ghostrequest.vercel.app',
+      oauthCallbackUrl: 'https://ghostrequest-backend.vercel.app/auth/callback',
       cookieSecure: true,
       googleClientId: 'google-client-id',
       googleClientSecret: 'google-client-secret',
@@ -57,7 +58,7 @@ describe('OAuthService', () => {
     };
   });
 
-  it('builds Google OAuth URL with PKCE S256 and APP_URL callback URI', async () => {
+  it('builds Google OAuth URL with PKCE S256 and backend callback URI', async () => {
     const service = await createService();
     const { url, nonce } = await service.createAuthorizationUrl('google');
     const parsed = new URL(url);
@@ -65,7 +66,7 @@ describe('OAuthService', () => {
     expect(parsed.origin).toBe('https://accounts.google.com');
     expect(parsed.searchParams.get('client_id')).toBe('google-client-id');
     expect(parsed.searchParams.get('redirect_uri')).toBe(
-      'https://app.ghostrequest.example/auth/callback',
+      'https://ghostrequest-backend.vercel.app/auth/callback',
     );
     expect(parsed.searchParams.get('code_challenge_method')).toBe('S256');
     expect(parsed.searchParams.get('code_challenge')).toBeTruthy();
@@ -86,7 +87,7 @@ describe('OAuthService', () => {
 
     expect(parsed.origin).toBe('https://github.com');
     expect(parsed.searchParams.get('redirect_uri')).toBe(
-      'https://app.ghostrequest.example/auth/callback',
+      'https://ghostrequest-backend.vercel.app/auth/callback',
     );
     expect(parsed.searchParams.get('scope')).toBe('read:user user:email');
 
@@ -100,6 +101,7 @@ describe('OAuthService', () => {
   });
 
   it('fails cleanly when provider credentials are missing', async () => {
+    configValues.oauthCallbackUrl = undefined;
     configValues.googleClientId = undefined;
     configValues.googleClientSecret = undefined;
     configValues.githubClientId = undefined;
@@ -109,7 +111,9 @@ describe('OAuthService', () => {
     expect(service.getProviderStatus()).toEqual({
       google: false,
       github: false,
-      callbackUrl: 'https://app.ghostrequest.example/auth/callback',
+      callbackUrl: 'https://ghostrequest.vercel.app/auth/callback',
+      oauthCallbackUrlConfigured: false,
+      callbackSource: 'APP_URL',
     });
 
     await expect(service.createAuthorizationUrl('google')).rejects.toBeInstanceOf(
@@ -118,6 +122,102 @@ describe('OAuthService', () => {
     await expect(service.createAuthorizationUrl('github')).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+
+  it('uses oauthCallbackUrl instead of appUrl for both authorization URL and Google token exchange', async () => {
+    configValues.appUrl = 'https://ghostrequest.vercel.app';
+    configValues.oauthCallbackUrl = 'https://ghostrequest-backend.vercel.app/auth/callback';
+
+    const service = await createService();
+    expect(service.getProviderStatus()).toEqual({
+      google: true,
+      github: true,
+      callbackUrl: 'https://ghostrequest-backend.vercel.app/auth/callback',
+      oauthCallbackUrlConfigured: true,
+      callbackSource: 'OAUTH_CALLBACK_URL',
+    });
+
+    const { url } = await service.createAuthorizationUrl('google');
+    expect(new URL(url).searchParams.get('redirect_uri')).toBe(
+      'https://ghostrequest-backend.vercel.app/auth/callback',
+    );
+
+    const originalFetch = global.fetch;
+    const mockFetch = jest.fn<typeof fetch>();
+    global.fetch = mockFetch;
+    try {
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'tok-cb' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              sub: 'google-cb-sub',
+              email: 'cb@example.com',
+              email_verified: true,
+              name: 'CB User',
+            }),
+            { status: 200 },
+          ),
+        );
+
+      await service.exchangeCodeForProfile('google', 'auth-code', 'pkce-verifier');
+
+      const tokenCallBody = mockFetch.mock.calls[0][1]?.body as URLSearchParams;
+      expect(tokenCallBody.get('redirect_uri')).toBe(
+        'https://ghostrequest-backend.vercel.app/auth/callback',
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('never duplicates /auth/callback across localhost, production, trailing slashes, and pre-suffixed APP_URL', async () => {
+    const cases: Array<{ appUrl: string; oauthCallbackUrl?: string; expected: string }> = [
+      {
+        appUrl: 'http://localhost:3000',
+        oauthCallbackUrl: 'http://localhost:4000/auth/callback',
+        expected: 'http://localhost:4000/auth/callback',
+      },
+      {
+        appUrl: 'http://localhost:3000/',
+        oauthCallbackUrl: 'http://localhost:4000/auth/callback///',
+        expected: 'http://localhost:4000/auth/callback',
+      },
+      {
+        appUrl: 'http://localhost:4000/auth/callback',
+        oauthCallbackUrl: undefined,
+        expected: 'http://localhost:4000/auth/callback',
+      },
+      {
+        appUrl: 'http://localhost:4000/auth/callback/',
+        oauthCallbackUrl: undefined,
+        expected: 'http://localhost:4000/auth/callback',
+      },
+      {
+        appUrl: 'https://ghostrequest.vercel.app',
+        oauthCallbackUrl: 'https://ghostrequest-backend.vercel.app/auth/callback/auth/callback/',
+        expected: 'https://ghostrequest-backend.vercel.app/auth/callback',
+      },
+      {
+        appUrl: 'https://ghostrequest-backend.vercel.app/auth/callback/auth/callback',
+        oauthCallbackUrl: undefined,
+        expected: 'https://ghostrequest-backend.vercel.app/auth/callback',
+      },
+    ];
+
+    for (const testCase of cases) {
+      configValues.appUrl = testCase.appUrl;
+      configValues.oauthCallbackUrl = testCase.oauthCallbackUrl;
+      const service = await createService();
+
+      expect(service.getCallbackRedirectUri()).toBe(testCase.expected);
+      const googleAuth = await service.createAuthorizationUrl('google');
+      const githubAuth = await service.createAuthorizationUrl('github');
+      expect(new URL(googleAuth.url).searchParams.get('redirect_uri')).toBe(testCase.expected);
+      expect(new URL(githubAuth.url).searchParams.get('redirect_uri')).toBe(testCase.expected);
+    }
   });
 
   it('rejects consumeState when the nonce cookie is missing', async () => {

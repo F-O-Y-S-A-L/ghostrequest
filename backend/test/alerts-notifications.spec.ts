@@ -260,6 +260,9 @@ describe('NotificationsService', () => {
     await expect(
       service.list(userId.toString(), { projectId: 'not-an-object-id' }),
     ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.markAllRead(userId.toString(), 'not-an-object-id'),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('lowercases alert environment and rejects invalid ruleId in listEvents()', async () => {

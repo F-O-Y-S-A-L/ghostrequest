@@ -41,7 +41,7 @@ describe('HttpTransport', () => {
     const transport = new HttpTransport(
       resolveConfig({
         apiKey: VALID_KEY,
-        endpoint: 'https://api.example.com',
+        endpoint: 'https://ghostrequest-backend.vercel.app',
         serviceName: 'svc',
         maxBatchSize: 2,
         flushInterval: 60_000,

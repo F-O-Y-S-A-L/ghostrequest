@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractOAuthCallbackOrigin,
   getAllowedOAuthOrigins,
   getPopupWindowFeatures,
   isPopupClosed,
@@ -9,15 +10,32 @@ import {
 describe('oauthPopup helpers', () => {
   describe('getAllowedOAuthOrigins', () => {
     it('returns the runtime window origin when API base URL is relative', () => {
-      expect(getAllowedOAuthOrigins('https://app.example.com', '/api/v1')).toEqual([
-        'https://app.example.com',
+      expect(getAllowedOAuthOrigins('https://ghostrequest.vercel.app', '/api/v1')).toEqual([
+        'https://ghostrequest.vercel.app',
       ]);
     });
 
     it('includes the API origin when VITE_API_BASE_URL is an absolute cross-origin URL', () => {
       expect(
-        getAllowedOAuthOrigins('https://app.example.com', 'https://api.example.com/api/v1'),
-      ).toEqual(['https://app.example.com', 'https://api.example.com']);
+        getAllowedOAuthOrigins(
+          'https://ghostrequest.vercel.app',
+          'https://ghostrequest-backend.vercel.app/api/v1',
+        ),
+      ).toEqual(['https://ghostrequest.vercel.app', 'https://ghostrequest-backend.vercel.app']);
+    });
+
+    it('includes the exact callbackOrigin when frontend uses relative proxy and backend callback runs on another port', () => {
+      const authUrl =
+        'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A4000%2Fauth%2Fcallback';
+      const callbackOrigin = extractOAuthCallbackOrigin(authUrl);
+      expect(callbackOrigin).toBe('http://localhost:4000');
+      expect(
+        getAllowedOAuthOrigins('http://localhost:3000', '/api/v1', callbackOrigin),
+      ).toEqual(['http://localhost:3000', 'http://localhost:4000']);
+      expect(extractOAuthCallbackOrigin('not-a-url')).toBeUndefined();
+      expect(
+        extractOAuthCallbackOrigin('https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=javascript%3Aalert(1)'),
+      ).toBeUndefined();
     });
 
     it('deduplicates matching origins and ignores null or malformed values', () => {
@@ -30,12 +48,19 @@ describe('oauthPopup helpers', () => {
 
   describe('parseOAuthCallbackMessage', () => {
     const popupRef = { closed: false } as unknown as Window;
-    const allowed = ['https://app.example.com', 'https://api.example.com'];
+    const allowed = [
+      'https://ghostrequest.vercel.app',
+      'https://ghostrequest-backend.vercel.app',
+    ];
 
     it('accepts OAUTH_AUTH_SUCCESS from the expected popup and allowed origin', () => {
       expect(
         parseOAuthCallbackMessage(
-          { origin: 'https://app.example.com', source: popupRef, data: { type: 'OAUTH_AUTH_SUCCESS' } },
+          {
+            origin: 'https://ghostrequest.vercel.app',
+            source: popupRef,
+            data: { type: 'OAUTH_AUTH_SUCCESS' },
+          },
           popupRef,
           allowed,
         ),
@@ -43,7 +68,11 @@ describe('oauthPopup helpers', () => {
 
       expect(
         parseOAuthCallbackMessage(
-          { origin: 'https://api.example.com', source: popupRef, data: { type: 'OAUTH_AUTH_SUCCESS' } },
+          {
+            origin: 'https://ghostrequest-backend.vercel.app',
+            source: popupRef,
+            data: { type: 'OAUTH_AUTH_SUCCESS' },
+          },
           popupRef,
           allowed,
         ),
@@ -54,7 +83,7 @@ describe('oauthPopup helpers', () => {
       expect(
         parseOAuthCallbackMessage(
           {
-            origin: 'https://app.example.com',
+            origin: 'https://ghostrequest.vercel.app',
             source: popupRef,
             data: { type: 'OAUTH_AUTH_ERROR', error: 'Sign-in was cancelled.' },
           },
@@ -66,7 +95,7 @@ describe('oauthPopup helpers', () => {
       expect(
         parseOAuthCallbackMessage(
           {
-            origin: 'https://app.example.com',
+            origin: 'https://ghostrequest.vercel.app',
             source: popupRef,
             data: { type: 'OAUTH_AUTH_ERROR', error: '   ' },
           },
@@ -89,7 +118,11 @@ describe('oauthPopup helpers', () => {
 
       expect(
         parseOAuthCallbackMessage(
-          { origin: 'https://app.example.com', source: otherWindow, data: { type: 'OAUTH_AUTH_SUCCESS' } },
+          {
+            origin: 'https://ghostrequest.vercel.app',
+            source: otherWindow,
+            data: { type: 'OAUTH_AUTH_SUCCESS' },
+          },
           popupRef,
           allowed,
         ),
@@ -97,7 +130,11 @@ describe('oauthPopup helpers', () => {
 
       expect(
         parseOAuthCallbackMessage(
-          { origin: 'https://app.example.com', source: popupRef, data: { type: 'OAUTH_AUTH_SUCCESS' } },
+          {
+            origin: 'https://ghostrequest.vercel.app',
+            source: popupRef,
+            data: { type: 'OAUTH_AUTH_SUCCESS' },
+          },
           null,
           allowed,
         ),
@@ -105,7 +142,11 @@ describe('oauthPopup helpers', () => {
 
       expect(
         parseOAuthCallbackMessage(
-          { origin: 'https://app.example.com', source: popupRef, data: { type: 'UNRELATED_EVENT' } },
+          {
+            origin: 'https://ghostrequest.vercel.app',
+            source: popupRef,
+            data: { type: 'UNRELATED_EVENT' },
+          },
           popupRef,
           allowed,
         ),

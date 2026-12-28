@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ToastStack } from './components/ui/Toast';
 import { PREVIEW_TRACES } from './data/previewData';
 import { useAuth } from './hooks/useAuth';
@@ -149,54 +149,72 @@ export default function App() {
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
 
+  const projectsReqRef = useRef(0);
+  const keysReqRef = useRef(0);
+  const statsReqRef = useRef(0);
+
   const loadProjects = useCallback(async () => {
+    const reqId = ++projectsReqRef.current;
     if (!auth.isAuthenticated) {
       setBackendProjects([]);
       setSelectedBackendProjectId('');
       setProjectsError(null);
+      setProjectsLoading(false);
       return;
     }
     setProjectsLoading(true);
     setProjectsError(null);
     try {
       const res = await projectsApi.list({ status: 'active', limit: 50 });
+      if (reqId !== projectsReqRef.current) return;
       setBackendProjects(res.items);
       setSelectedBackendProjectId((prev) =>
         prev && res.items.some((p) => p.id === prev) ? prev : res.items[0]?.id ?? '',
       );
     } catch (err) {
+      if (reqId !== projectsReqRef.current) return;
       setProjectsError(
         err instanceof ApiClientError ? err.message : 'Unable to load projects.',
       );
     } finally {
-      setProjectsLoading(false);
+      if (reqId === projectsReqRef.current) {
+        setProjectsLoading(false);
+      }
     }
   }, [auth.isAuthenticated]);
 
   const loadKeys = useCallback(async () => {
+    const reqId = ++keysReqRef.current;
     if (!auth.isAuthenticated || !selectedBackendProjectId) {
       setBackendKeys([]);
       setKeysError(null);
+      setKeysLoading(false);
       return;
     }
     setKeysLoading(true);
     setKeysError(null);
     try {
       const list = await apiKeysApi.list(selectedBackendProjectId);
+      if (reqId !== keysReqRef.current) return;
       setBackendKeys(list);
     } catch (err) {
+      if (reqId !== keysReqRef.current) return;
       setKeysError(
         err instanceof ApiClientError ? err.message : 'Unable to load API keys.',
       );
     } finally {
-      setKeysLoading(false);
+      if (reqId === keysReqRef.current) {
+        setKeysLoading(false);
+      }
     }
   }, [auth.isAuthenticated, selectedBackendProjectId]);
 
   const loadStats = useCallback(async () => {
+    const reqId = ++statsReqRef.current;
     if (!auth.isAuthenticated || !selectedBackendProjectId) {
       setProjectStats(null);
       setStatsError(null);
+      setStatsLoading(false);
       return;
     }
     const windowMs: Record<TraceTimeRange, number> = {
@@ -214,13 +232,17 @@ export default function App() {
         environment: selectedEnvironment === 'all' ? undefined : selectedEnvironment,
         from,
       });
+      if (reqId !== statsReqRef.current) return;
       setProjectStats(stats);
     } catch (err) {
+      if (reqId !== statsReqRef.current) return;
       setStatsError(
         err instanceof ApiClientError ? err.message : 'Unable to load project metrics.',
       );
     } finally {
-      setStatsLoading(false);
+      if (reqId === statsReqRef.current) {
+        setStatsLoading(false);
+      }
     }
   }, [auth.isAuthenticated, selectedBackendProjectId, selectedEnvironment, statsRange]);
 
@@ -235,6 +257,14 @@ export default function App() {
   useEffect(() => {
     void loadStats();
   }, [loadStats]);
+
+  useEffect(() => {
+    if (!auth.isAuthenticated) return;
+    setSelectedBackendProjectId((prev) => {
+      if (prev && backendProjects.some((p) => p.id === prev)) return prev;
+      return backendProjects[0]?.id ?? '';
+    });
+  }, [auth.isAuthenticated, backendProjects]);
 
   // Returning authenticated users landing on bare root go straight to the dashboard.
   useEffect(() => {
@@ -283,9 +313,6 @@ export default function App() {
   const handleArchiveBackendProject = async (projectId: string) => {
     await projectsApi.archive(projectId);
     setBackendProjects((prev) => prev.filter((p) => p.id !== projectId));
-    setSelectedBackendProjectId((prev) =>
-      prev === projectId ? backendProjects.find((p) => p.id !== projectId)?.id ?? '' : prev,
-    );
     workspace.notify('Project archived', 'Soft-deleted and hidden from active projects.');
   };
 
@@ -305,9 +332,6 @@ export default function App() {
   const handlePermanentDeleteProject = async (projectId: string) => {
     await deleteProjectPermanently(projectId);
     setBackendProjects((prev) => prev.filter((p) => p.id !== projectId));
-    setSelectedBackendProjectId((prev) =>
-      prev === projectId ? backendProjects.find((p) => p.id !== projectId)?.id ?? '' : prev,
-    );
     workspace.notify(
       'Project permanently deleted',
       'Removed project and all associated API keys, traces, errors, alerts, and notifications.',

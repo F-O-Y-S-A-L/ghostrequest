@@ -16,5 +16,6 @@ export default defineConfig({
     exclude: ['node_modules/**', 'dist/**', 'backend/**', 'packages/**'],
     clearMocks: true,
     restoreMocks: true,
+    unstubEnvs: true,
   },
 });

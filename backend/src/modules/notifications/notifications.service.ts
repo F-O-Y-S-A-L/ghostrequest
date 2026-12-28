@@ -451,7 +451,10 @@ export class NotificationsService {
       channel: 'in_app',
       readAt: null,
     };
-    if (projectId && Types.ObjectId.isValid(projectId)) {
+    if (projectId !== undefined && projectId !== '') {
+      if (!Types.ObjectId.isValid(projectId)) {
+        throw new BadRequestException('Invalid projectId.');
+      }
       filter.projectId = new Types.ObjectId(projectId);
     }
 

@@ -1,25 +1,35 @@
-import type { GhostRequestConfig, ResolvedGhostRequestConfig } from './types';
-import { validateConfig } from './utils/validation';
+import type { GhostRequestConfig, ResolvedGhostRequestConfig } from './types.js';
+import { validateConfig } from './utils/validation.js';
 
-export const DEFAULT_ENDPOINT = 'https://api.ghostrequest.com';
+export const DEFAULT_ENDPOINT = 'https://ghostrequest-backend.vercel.app';
 export const INGEST_PATH = '/api/v1/ingest/events';
 
 export function resolveIngestUrl(endpoint: string): string {
-  const trimmed = endpoint.trim().replace(/\/+$/, '');
-  if (trimmed.endsWith(INGEST_PATH)) {
+  const trimmed = endpoint
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/(\/api\/v1)+(?=\/|$)/gi, '/api/v1')
+    .replace(/(\/ingest\/events)+$/i, '/ingest/events');
+
+  if (trimmed.toLowerCase().endsWith(INGEST_PATH)) {
     return trimmed;
   }
-  if (trimmed.endsWith('/api/v1')) {
+  if (trimmed.toLowerCase().endsWith('/api/v1')) {
     return `${trimmed}/ingest/events`;
   }
   return `${trimmed}${INGEST_PATH}`;
 }
 
 export function resolveConfig(input: GhostRequestConfig): ResolvedGhostRequestConfig {
-  validateConfig(input);
+  const envEndpoint = process.env.GHOST_REQUEST_ENDPOINT?.trim() || undefined;
+  const resolvedInput: GhostRequestConfig =
+    input.endpoint === undefined && envEndpoint
+      ? { ...input, endpoint: envEndpoint }
+      : input;
+  validateConfig(resolvedInput);
 
-  const endpoint = input.endpoint ?? DEFAULT_ENDPOINT;
-  const fetchFn = input.fetchImpl ?? globalThis.fetch;
+  const endpoint = resolvedInput.endpoint ?? DEFAULT_ENDPOINT;
+  const fetchFn = resolvedInput.fetchImpl ?? globalThis.fetch;
 
   return {
     apiKey: input.apiKey.trim(),

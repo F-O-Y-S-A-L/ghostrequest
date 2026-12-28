@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
-import { PasswordInput } from '../../components/auth/PasswordInput';
-import { Button } from '../../components/ui/Button';
-import { AuthLayout } from '../../layouts/AuthLayout';
-import { ApiClientError, authApi } from '../../services/apiClient';
+import { useEffect, useState, type FormEvent } from "react";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { PasswordInput } from "../../components/auth/PasswordInput";
+import { Button } from "../../components/ui/Button";
+import { AuthLayout } from "../../layouts/AuthLayout";
+import { ApiClientError, authApi } from "../../services/apiClient";
 
 interface ResetPasswordPageProps {
   token: string;
@@ -19,16 +19,18 @@ export function ResetPasswordPage({
   const [validating, setValidating] = useState(true);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({});
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [errors, setErrors] = useState<{ password?: string; confirm?: string }>(
+    {},
+  );
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     let active = true;
     if (!token || token.trim().length < 20) {
-      setTokenError('This password reset link is invalid or incomplete.');
+      setTokenError("This password reset link is invalid or incomplete.");
       setValidating(false);
       return;
     }
@@ -40,12 +42,16 @@ export function ResetPasswordPage({
       .then((res) => {
         if (!active) return;
         if (!res.valid) {
-          if (res.reason === 'expired') {
-            setTokenError('This password reset link has expired. Please request a new one.');
-          } else if (res.reason === 'used') {
-            setTokenError('This password reset link has already been used. Please request a new one.');
+          if (res.reason === "expired") {
+            setTokenError(
+              "This password reset link has expired. Please request a new one.",
+            );
+          } else if (res.reason === "used") {
+            setTokenError(
+              "This password reset link has already been used. Please request a new one.",
+            );
           } else {
-            setTokenError('This password reset link is invalid.');
+            setTokenError("This password reset link is invalid.");
           }
         }
       })
@@ -54,7 +60,7 @@ export function ResetPasswordPage({
         setTokenError(
           err instanceof ApiClientError
             ? err.message
-            : 'Unable to validate this password reset link.',
+            : "Unable to validate this password reset link.",
         );
       })
       .finally(() => {
@@ -69,8 +75,8 @@ export function ResetPasswordPage({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const nextErrors: { password?: string; confirm?: string } = {};
-    if (password.length < 8) nextErrors.password = 'Use at least 8 characters.';
-    if (confirm !== password) nextErrors.confirm = 'Passwords do not match.';
+    if (password.length < 8) nextErrors.password = "Use at least 8 characters.";
+    if (confirm !== password) nextErrors.confirm = "Passwords do not match.";
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       setSubmitError(null);
@@ -82,12 +88,12 @@ export function ResetPasswordPage({
     try {
       await authApi.resetPassword({ token, password });
       onResetComplete();
-      onNavigate('/auth/login?reset=1');
+      onNavigate("/auth/login?reset=1");
     } catch (err) {
       setSubmitError(
         err instanceof ApiClientError
           ? err.message
-          : 'Unable to reset password. Please request a new reset link.',
+          : "Unable to reset password. Please request a new reset link.",
       );
     } finally {
       setIsSubmitting(false);
@@ -98,13 +104,13 @@ export function ResetPasswordPage({
     <AuthLayout
       title="Choose a new password"
       subtitle="Enter a strong new password for your Ghost Request account."
-      onBackToHome={() => onNavigate('/')}
+      onBackToHome={() => onNavigate("/")}
       footer={
         <span>
-          Back to{' '}
+          Back to{" "}
           <button
             type="button"
-            onClick={() => onNavigate('/auth/login')}
+            onClick={() => onNavigate("/auth/login")}
             className="font-medium text-accent hover:text-accent-hover cursor-pointer"
           >
             sign in
@@ -113,7 +119,10 @@ export function ResetPasswordPage({
       }
     >
       {validating ? (
-        <div className="flex items-center gap-2.5 py-6 text-[13.5px] text-ink-secondary" role="status">
+        <div
+          className="flex items-center gap-2.5 py-6 text-[13.5px] text-ink-secondary"
+          role="status"
+        >
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
           <span>Validating reset link…</span>
         </div>
@@ -130,7 +139,7 @@ export function ResetPasswordPage({
             type="button"
             variant="primary"
             className="w-full h-10"
-            onClick={() => onNavigate('/auth/forgot-password')}
+            onClick={() => onNavigate("/auth/forgot-password")}
           >
             Request a new reset link
           </Button>
@@ -174,7 +183,7 @@ export function ResetPasswordPage({
               className="w-full h-10"
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Updating password…' : 'Reset password'}
+              {isSubmitting ? "Updating password…" : "Reset password"}
             </Button>
           </div>
         </form>

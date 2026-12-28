@@ -33,7 +33,11 @@ function buildCallbackResponse(
       ? '/#/onboarding'
       : '/#/overview'
     : '/#/auth/login';
-  const safeFallbackUrl = JSON.stringify(`${options.appUrl}${fallbackRoute}`).replace(
+  const cleanAppUrl = options.appUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/(\/auth\/callback)+$/i, '');
+  const safeFallbackUrl = JSON.stringify(`${cleanAppUrl}${fallbackRoute}`).replace(
     /</g,
     '\\u003c',
   );

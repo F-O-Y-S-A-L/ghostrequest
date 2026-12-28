@@ -16,8 +16,9 @@ describe('Phase 7 Security Hardening', () => {
   describe('loadAppConfig production validation', () => {
     beforeEach(() => {
       process.env.NODE_ENV = 'production';
+      process.env.APP_URL = 'https://ghostrequest.vercel.app';
       process.env.MONGODB_URI = 'mongodb://mongo:27017/ghost-request';
-      process.env.CORS_ORIGINS = 'https://app.ghostrequest.example';
+      process.env.CORS_ORIGINS = 'https://ghostrequest.vercel.app';
       process.env.JWT_ACCESS_SECRET = 'a'.repeat(40);
       process.env.JWT_REFRESH_SECRET = 'b'.repeat(40);
     });
@@ -25,7 +26,7 @@ describe('Phase 7 Security Hardening', () => {
     it('accepts valid distinct secrets and explicit CORS allowlist in production', () => {
       const { app } = loadAppConfig();
       expect(app.nodeEnv).toBe('production');
-      expect(app.corsOrigins).toEqual(['https://app.ghostrequest.example']);
+      expect(app.corsOrigins).toEqual(['https://ghostrequest.vercel.app']);
       expect(app.swaggerEnabled).toBe(false);
     });
 
@@ -38,13 +39,66 @@ describe('Phase 7 Security Hardening', () => {
       delete process.env.CORS_ORIGINS;
       expect(() => loadAppConfig()).toThrow(/CORS_ORIGINS/i);
 
-      process.env.CORS_ORIGINS = 'https://app.example.com,*';
+      process.env.CORS_ORIGINS = 'https://ghostrequest.vercel.app,*';
       expect(() => loadAppConfig()).toThrow(/Wildcard/i);
     });
 
     it('rejects short JWT secrets in production', () => {
       process.env.JWT_ACCESS_SECRET = 'too-short';
       expect(() => loadAppConfig()).toThrow(/JWT_ACCESS_SECRET/i);
+    });
+
+    it('requires a valid absolute APP_URL in production without falling back to localhost', () => {
+      delete process.env.APP_URL;
+      expect(() => loadAppConfig()).toThrow(/APP_URL/i);
+
+      process.env.APP_URL = 'not-a-url';
+      expect(() => loadAppConfig()).toThrow(/APP_URL/i);
+
+      process.env.APP_URL = 'ftp://ghostrequest.vercel.app';
+      expect(() => loadAppConfig()).toThrow(/APP_URL/i);
+
+      process.env.APP_URL = 'https://ghostrequest.vercel.app///';
+      expect(loadAppConfig().app.appUrl).toBe('https://ghostrequest.vercel.app');
+    });
+
+    it('reads optional OAUTH_CALLBACK_URL and validates URL format', () => {
+      delete process.env.OAUTH_CALLBACK_URL;
+      expect(loadAppConfig().app.oauthCallbackUrl).toBeUndefined();
+
+      process.env.OAUTH_CALLBACK_URL = 'https://ghostrequest-backend.vercel.app/auth/callback/';
+      expect(loadAppConfig().app.oauthCallbackUrl).toBe(
+        'https://ghostrequest-backend.vercel.app/auth/callback',
+      );
+
+      process.env.OAUTH_CALLBACK_URL =
+        'https://ghostrequest-backend.vercel.app/auth/callback/auth/callback/';
+      expect(loadAppConfig().app.oauthCallbackUrl).toBe(
+        'https://ghostrequest-backend.vercel.app/auth/callback',
+      );
+
+      process.env.OAUTH_CALLBACK_URL = 'not-a-valid-url';
+      expect(() => loadAppConfig()).toThrow(/OAUTH_CALLBACK_URL/i);
+
+      process.env.OAUTH_CALLBACK_URL = 'ftp://ghostrequest-backend.vercel.app/auth/callback';
+      expect(() => loadAppConfig()).toThrow(/OAUTH_CALLBACK_URL/i);
+    });
+
+    it('normalizes trailing slashes in CORS_ORIGINS and rejects SameSite=None without Secure', () => {
+      delete process.env.OAUTH_CALLBACK_URL;
+      process.env.CORS_ORIGINS = 'https://ghostrequest.vercel.app/, http://localhost:3000///';
+      expect(loadAppConfig().app.corsOrigins).toEqual([
+        'https://ghostrequest.vercel.app',
+        'http://localhost:3000',
+      ]);
+
+      process.env.COOKIE_SAME_SITE = 'none';
+      process.env.COOKIE_SECURE = 'false';
+      expect(() => loadAppConfig()).toThrow(/COOKIE_SECURE must be true/i);
+
+      process.env.COOKIE_SECURE = 'true';
+      expect(loadAppConfig().app.cookieSameSite).toBe('none');
+      expect(loadAppConfig().app.cookieSecure).toBe(true);
     });
   });
 
@@ -140,7 +194,7 @@ describe('Phase 7 Security Hardening', () => {
         {
           getOrThrow: () => ({
             nodeEnv: 'production',
-            corsOrigins: ['https://app.ghostrequest.example'],
+            corsOrigins: ['https://ghostrequest.vercel.app'],
             cookieSecure: true,
             cookieSameSite: 'lax',
           }),

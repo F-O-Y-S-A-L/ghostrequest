@@ -7,6 +7,17 @@
  * - Requests use credentials: 'include' so cookies flow on same-origin or allowed CORS origins.
  */
 
+import {
+  ConfigError,
+  buildApiUrl,
+  getApiBaseUrl,
+  getApiOrigin,
+  normalizeApiBaseUrl,
+  resolveApiOrigin,
+} from '../config/env';
+
+export { getApiBaseUrl, getApiOrigin, normalizeApiBaseUrl, resolveApiOrigin };
+
 export type AuthProviderKind = 'password' | 'google' | 'github';
 
 export interface BackendUser {
@@ -135,16 +146,8 @@ export class ApiClientError extends Error {
   }
 }
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL?.trim() || '/api/v1'
-).replace(/\/$/, '');
-
 let inMemoryAccessToken: string | null = null;
 let refreshInFlight: Promise<AuthResponse | null> | null = null;
-
-export function getApiBaseUrl(): string {
-  return API_BASE_URL;
-}
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
@@ -196,8 +199,15 @@ async function tryRefreshAccessToken(): Promise<AuthResponse | null> {
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
+    let refreshUrl: string;
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      refreshUrl = buildApiUrl('/auth/refresh', getApiBaseUrl());
+    } catch {
+      setAccessToken(null);
+      return null;
+    }
+    try {
+      const response = await fetch(refreshUrl, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -240,9 +250,22 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
   }
 
+  let requestUrl: string;
+  try {
+    requestUrl = buildApiUrl(path, getApiBaseUrl());
+  } catch (err) {
+    throw new ApiClientError(
+      err instanceof ConfigError
+        ? err.message
+        : 'API configuration is invalid. Check VITE_API_BASE_URL.',
+      0,
+      false,
+    );
+  }
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    response = await fetch(requestUrl, {
       ...options,
       headers,
       credentials: 'include',

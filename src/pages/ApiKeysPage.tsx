@@ -1,22 +1,23 @@
-import { useState, type FormEvent } from "react";
-import { Check, Copy, Eye, EyeOff, KeyRound, Plus } from "lucide-react";
-import { Button } from "../components/ui/Button";
-import { CodeBlock } from "../components/ui/CodeBlock";
-import { EmptyState } from "../components/ui/EmptyState";
-import { ErrorBanner } from "../components/ui/ErrorBanner";
-import { Input } from "../components/ui/Input";
-import { Modal } from "../components/ui/Modal";
-import { PageHeader } from "../components/ui/PageHeader";
-import { SegmentedTabs } from "../components/ui/SegmentedTabs";
-import { SkeletonRows } from "../components/ui/Skeleton";
-import { useClipboard } from "../hooks/useClipboard";
+import { useState, type FormEvent } from 'react';
+import { Check, Copy, Eye, EyeOff, KeyRound, Plus } from 'lucide-react';
+import { Button } from '../components/ui/Button';
+import { CodeBlock } from '../components/ui/CodeBlock';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorBanner } from '../components/ui/ErrorBanner';
+import { Input } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { SegmentedTabs } from '../components/ui/SegmentedTabs';
+import { SkeletonRows } from '../components/ui/Skeleton';
+import { useClipboard } from '../hooks/useClipboard';
 import {
   ApiClientError,
+  getApiOrigin,
   type BackendApiKey,
   type BackendProject,
   type CreatedApiKeyResponse,
-} from "../services/apiClient";
-import { cn, formatDateShort, formatRelativeTime } from "../utils/format";
+} from '../services/apiClient';
+import { cn, formatDateShort, formatRelativeTime } from '../utils/format';
 
 interface ApiKeysPageProps {
   isAuthenticated: boolean;
@@ -24,10 +25,7 @@ interface ApiKeysPageProps {
   error: string | null;
   activeProject: BackendProject | null;
   keys: BackendApiKey[];
-  onGenerateKey: (
-    projectId: string,
-    name?: string,
-  ) => Promise<CreatedApiKeyResponse>;
+  onGenerateKey: (projectId: string, name?: string) => Promise<CreatedApiKeyResponse>;
   onRevokeKey: (projectId: string, keyId: string) => Promise<void>;
   onRetry: () => void;
   onNavigate: (path: string) => void;
@@ -46,21 +44,17 @@ export function ApiKeysPage({
 }: ApiKeysPageProps) {
   const { copy, copiedId } = useClipboard();
   const [createOpen, setCreateOpen] = useState(false);
-  const [keyName, setKeyName] = useState("");
+  const [keyName, setKeyName] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [sdkFramework, setSdkFramework] = useState<"express" | "nestjs">(
-    "express",
-  );
+  const [sdkFramework, setSdkFramework] = useState<'express' | 'nestjs'>('express');
 
   const [revealedSecret, setRevealedSecret] = useState<{
     name: string;
     secret: string;
   } | null>(null);
   const [secretVisible, setSecretVisible] = useState(false);
-  const [confirmRevoke, setConfirmRevoke] = useState<BackendApiKey | null>(
-    null,
-  );
+  const [confirmRevoke, setConfirmRevoke] = useState<BackendApiKey | null>(null);
 
   if (!isAuthenticated) {
     return (
@@ -74,11 +68,7 @@ export function ApiKeysPage({
           title="Authentication required"
           description="API keys are cryptographically generated and stored as Argon2id hashes on the backend."
           action={
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => onNavigate("/auth/login")}
-            >
+            <Button variant="primary" size="sm" onClick={() => onNavigate('/auth/login')}>
               Sign in
             </Button>
           }
@@ -99,11 +89,7 @@ export function ApiKeysPage({
           title="Select or create a project"
           description="API keys are scoped to a specific project and owner."
           action={
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => onNavigate("/projects")}
-            >
+            <Button variant="primary" size="sm" onClick={() => onNavigate('/projects')}>
               Go to Projects
             </Button>
           }
@@ -122,7 +108,7 @@ export function ApiKeysPage({
         keyName.trim() || undefined,
       );
       setCreateOpen(false);
-      setKeyName("");
+      setKeyName('');
       setSecretVisible(false);
       setRevealedSecret({
         name: created.apiKey.name,
@@ -130,9 +116,7 @@ export function ApiKeysPage({
       });
     } catch (err) {
       setSubmitError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Unable to generate API key.",
+        err instanceof ApiClientError ? err.message : 'Unable to generate API key.',
       );
     } finally {
       setIsSubmitting(false);
@@ -148,9 +132,7 @@ export function ApiKeysPage({
       setConfirmRevoke(null);
     } catch (err) {
       setSubmitError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Unable to revoke API key.",
+        err instanceof ApiClientError ? err.message : 'Unable to revoke API key.',
       );
     } finally {
       setIsSubmitting(false);
@@ -160,15 +142,16 @@ export function ApiKeysPage({
   const maskedSecret = (secret: string) => {
     const head = secret.slice(0, 12);
     const tail = secret.slice(-4);
-    return `${head}${"•".repeat(Math.max(12, secret.length - 16))}${tail}`;
+    return `${head}${'•'.repeat(Math.max(12, secret.length - 16))}${tail}`;
   };
 
-  const activeKeyCount = keys.filter((k) => k.status === "active").length;
-
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : (process.env.APP_URL ?? "http://localhost:4000");
+  const activeKeyCount = keys.filter((k) => k.status === 'active').length;
+  let origin = '<GHOST_REQUEST_ENDPOINT>';
+  try {
+    origin = getApiOrigin();
+  } catch {
+    // Keep placeholder when VITE_API_BASE_URL is not configured in preview.
+  }
 
   const expressSnippet = `import express from 'express';
 import {
@@ -224,17 +207,13 @@ export class AppModule implements NestModule {
         description="Project-scoped ingestion keys hashed with Argon2id, paired with quick SDK configuration."
         actions={
           <>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onNavigate("/onboarding")}
-            >
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('/onboarding')}>
               Onboarding guide
             </Button>
             <Button
               variant="primary"
               size="sm"
-              disabled={activeProject.status === "archived"}
+              disabled={activeProject.status === 'archived'}
               onClick={() => {
                 setSubmitError(null);
                 setCreateOpen(true);
@@ -267,11 +246,7 @@ export class AppModule implements NestModule {
             title="No API keys for this project"
             description="Generate a scoped API key to authenticate @ghost-request/node ingestion requests."
             action={
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setCreateOpen(true)}
-              >
+              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                 Generate first key
               </Button>
             }
@@ -284,22 +259,15 @@ export class AppModule implements NestModule {
                   <th className="py-2.5 pr-4 font-medium">Name</th>
                   <th className="py-2.5 px-4 font-medium">Masked key</th>
                   <th className="py-2.5 px-4 font-medium">Status</th>
-                  <th className="py-2.5 px-4 font-medium hidden lg:table-cell">
-                    Last used
-                  </th>
+                  <th className="py-2.5 px-4 font-medium hidden lg:table-cell">Last used</th>
                   <th className="py-2.5 pl-4 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {keys.map((item) => (
-                  <tr
-                    key={item.id}
-                    className="hover:bg-surface-hover/50 transition-colors"
-                  >
+                  <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
                     <td className="py-3.5 pr-4 min-w-[180px]">
-                      <p className="text-[13.5px] font-medium text-ink">
-                        {item.name}
-                      </p>
+                      <p className="text-[13.5px] font-medium text-ink">{item.name}</p>
                       <p className="mt-0.5 text-[12px] text-ink-muted">
                         Created {formatDateShort(item.createdAt)}
                       </p>
@@ -310,29 +278,25 @@ export class AppModule implements NestModule {
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1.5 text-[12.5px] font-medium",
-                          item.status === "active"
-                            ? "text-status-ok"
-                            : "text-ink-muted",
+                          'inline-flex items-center gap-1.5 text-[12.5px] font-medium',
+                          item.status === 'active' ? 'text-status-ok' : 'text-ink-muted',
                         )}
                       >
                         <span
                           className={cn(
-                            "h-1.5 w-1.5 rounded-full",
-                            item.status === "active"
-                              ? "bg-status-ok"
-                              : "bg-line-strong",
+                            'h-1.5 w-1.5 rounded-full',
+                            item.status === 'active' ? 'bg-status-ok' : 'bg-line-strong',
                           )}
                           aria-hidden="true"
                         />
-                        {item.status === "active" ? "Active" : "Revoked"}
+                        {item.status === 'active' ? 'Active' : 'Revoked'}
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-[12.5px] font-mono text-ink-muted tabular-nums hidden lg:table-cell whitespace-nowrap">
                       {formatRelativeTime(item.lastUsedAt)}
                     </td>
                     <td className="py-3.5 pl-4 text-right whitespace-nowrap">
-                      {item.status === "active" ? (
+                      {item.status === 'active' ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -345,9 +309,7 @@ export class AppModule implements NestModule {
                         </button>
                       ) : (
                         <span className="text-[12px] text-ink-muted">
-                          {item.revokedAt
-                            ? `Revoked ${formatDateShort(item.revokedAt)}`
-                            : "Inactive"}
+                          {item.revokedAt ? `Revoked ${formatDateShort(item.revokedAt)}` : 'Inactive'}
                         </span>
                       )}
                     </td>
@@ -362,50 +324,39 @@ export class AppModule implements NestModule {
       <section className="space-y-4 pt-2">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-0">
           <div className="pb-3 space-y-0.5">
-            <h2 className="text-[14px] font-semibold text-ink">
-              SDK quick integration
-            </h2>
+            <h2 className="text-[14px] font-semibold text-ink">SDK quick integration</h2>
             <p className="text-[13px] text-ink-secondary">
-              Pre-configured for{" "}
-              <span className="font-mono text-ink">{activeProject.slug}</span>{" "}
-              reading{" "}
-              <code className="font-mono text-[12.5px] text-ink">
-                GHOST_REQUEST_API_KEY
-              </code>
-              .
+              Pre-configured for <span className="font-mono text-ink">{activeProject.slug}</span>{' '}
+              reading <code className="font-mono text-[12.5px] text-ink">GHOST_REQUEST_API_KEY</code>.
             </p>
           </div>
-          <SegmentedTabs<"express" | "nestjs">
+          <SegmentedTabs<'express' | 'nestjs'>
             ariaLabel="SDK framework"
             variant="underline"
             size="sm"
             value={sdkFramework}
             onChange={setSdkFramework}
             options={[
-              { id: "express", label: "Express" },
-              { id: "nestjs", label: "NestJS" },
+              { id: 'express', label: 'Express' },
+              { id: 'nestjs', label: 'NestJS' },
             ]}
           />
         </div>
 
         <CodeBlock
-          label={
-            sdkFramework === "express" ? "src/server.ts" : "src/app.module.ts"
-          }
+          label={sdkFramework === 'express' ? 'src/server.ts' : 'src/app.module.ts'}
           language="typescript"
-          code={sdkFramework === "express" ? expressSnippet : nestSnippet}
+          code={sdkFramework === 'express' ? expressSnippet : nestSnippet}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-muted">
           <span>
-            Ingest endpoint:{" "}
-            <code className="font-mono text-ink-secondary">
-              {origin}/api/v1/ingest/events
-            </code>
+            Ingest endpoint:{' '}
+            <code className="font-mono text-ink-secondary">{origin}/api/v1/ingest/events</code>
           </span>
           <button
             type="button"
-            onClick={() => onNavigate("/docs?section=sdk")}
+            onClick={() => onNavigate('/docs?section=sdk')}
             className="text-accent font-medium hover:underline cursor-pointer"
           >
             Read full SDK guide
@@ -443,7 +394,7 @@ export class AppModule implements NestModule {
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={isSubmitting}>
-              {isSubmitting ? "Generating…" : "Generate key"}
+              {isSubmitting ? 'Generating…' : 'Generate key'}
             </Button>
           </div>
         </form>
@@ -460,36 +411,26 @@ export class AppModule implements NestModule {
       >
         {revealedSecret && (
           <div className="space-y-4">
-            <p className="text-[13px] font-medium text-ink">
-              {revealedSecret.name}
-            </p>
+            <p className="text-[13px] font-medium text-ink">{revealedSecret.name}</p>
 
             <div className="flex items-center gap-2 rounded-md border border-line bg-canvas px-3 py-2.5">
               <code className="flex-1 min-w-0 truncate font-mono text-[12.5px] text-ink select-all">
-                {secretVisible
-                  ? revealedSecret.secret
-                  : maskedSecret(revealedSecret.secret)}
+                {secretVisible ? revealedSecret.secret : maskedSecret(revealedSecret.secret)}
               </code>
               <button
                 type="button"
                 onClick={() => setSecretVisible((prev) => !prev)}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink shrink-0 cursor-pointer"
-                aria-label={
-                  secretVisible ? "Hide secret key" : "Reveal secret key"
-                }
+                aria-label={secretVisible ? 'Hide secret key' : 'Reveal secret key'}
               >
-                {secretVisible ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
+                {secretVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
               <button
                 type="button"
-                onClick={() => copy(revealedSecret.secret, "reveal-key")}
+                onClick={() => copy(revealedSecret.secret, 'reveal-key')}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink shrink-0 cursor-pointer"
               >
-                {copiedId === "reveal-key" ? (
+                {copiedId === 'reveal-key' ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-status-ok" />
                     <span className="text-status-ok">Copied</span>
@@ -522,7 +463,7 @@ export class AppModule implements NestModule {
         open={Boolean(confirmRevoke)}
         onClose={() => setConfirmRevoke(null)}
         title="Revoke API key?"
-        description={`"${confirmRevoke?.name ?? ""}" will immediately become invalid and cannot be reactivated.`}
+        description={`"${confirmRevoke?.name ?? ''}" will immediately become invalid and cannot be reactivated.`}
       >
         {submitError && (
           <div className="mb-3 rounded-md border border-status-err/30 bg-status-err-bg px-3 py-2 text-[12.5px] text-status-err">
@@ -533,12 +474,8 @@ export class AppModule implements NestModule {
           <Button variant="ghost" onClick={() => setConfirmRevoke(null)}>
             Cancel
           </Button>
-          <Button
-            variant="danger"
-            disabled={isSubmitting}
-            onClick={handleConfirmRevoke}
-          >
-            {isSubmitting ? "Revoking…" : "Revoke key"}
+          <Button variant="danger" disabled={isSubmitting} onClick={handleConfirmRevoke}>
+            {isSubmitting ? 'Revoking…' : 'Revoke key'}
           </Button>
         </div>
       </Modal>

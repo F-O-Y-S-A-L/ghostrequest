@@ -8,14 +8,13 @@
     "build:frontend": "vite build",
     "build:sdk": "npm --prefix packages/sdk-node run build",
     "build:backend": "npm --prefix backend run build",
-    "build": "vite build && npm run build:sdk",
-    "build:all": "npm run build && npm run build:backend",
+    "build": "vite build && npm run build:sdk && npm run build:backend",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "typecheck": "tsc --noEmit && npm --prefix packages/sdk-node run typecheck && npm --prefix backend run typecheck",
     "lint": "tsc --noEmit",
     "test:frontend": "vitest run",
-    "test:sdk": "npm --prefix packages/sdk-node test",
+    "test:sdk": "npm run build:backend && npm --prefix packages/sdk-node test",
     "test:backend": "npm --prefix backend test && npm --prefix backend run test:e2e",
     "test": "npm run test:frontend && npm run test:backend && npm run test:sdk",
     "verify": "npm run typecheck && npm run lint && npm run build:sdk && npm run build:backend && npm run test && npm run build:frontend"
@@ -37,10 +36,10 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.28.0",
+    "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
 }

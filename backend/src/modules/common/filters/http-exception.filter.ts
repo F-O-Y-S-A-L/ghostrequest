@@ -38,6 +38,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
     let error = 'Internal Server Error';
     let message: string | string[] = 'An unexpected error occurred.';
+    let meta: {
+      code?: string;
+      email?: string;
+      retryAfterSeconds?: number;
+      attemptsRemaining?: number;
+    } = {};
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -46,9 +52,34 @@ export class HttpExceptionFilter implements ExceptionFilter {
         message = res;
         error = HttpStatus[statusCode] || 'Error';
       } else if (typeof res === 'object' && res !== null) {
-        const body = res as { message?: string | string[]; error?: string };
+        const body = res as {
+          message?: string | string[];
+          error?: string;
+          code?: unknown;
+          email?: unknown;
+          retryAfterSeconds?: unknown;
+          attemptsRemaining?: unknown;
+        };
         message = body.message || exception.message;
         error = body.error || HttpStatus[statusCode] || 'Error';
+        if (typeof body.code === 'string' && body.code.trim()) {
+          meta.code = body.code;
+        }
+        if (typeof body.email === 'string' && body.email.trim()) {
+          meta.email = body.email;
+        }
+        if (
+          typeof body.retryAfterSeconds === 'number' &&
+          Number.isFinite(body.retryAfterSeconds)
+        ) {
+          meta.retryAfterSeconds = body.retryAfterSeconds;
+        }
+        if (
+          typeof body.attemptsRemaining === 'number' &&
+          Number.isFinite(body.attemptsRemaining)
+        ) {
+          meta.attemptsRemaining = body.attemptsRemaining;
+        }
       }
     } else if (this.isBodyParserError(exception, 'entity.too.large')) {
       statusCode = HttpStatus.PAYLOAD_TOO_LARGE;
@@ -86,6 +117,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       statusCode,
       error,
       message,
+      ...meta,
       path: safePath,
       requestId: request.requestId,
       timestamp: new Date().toISOString(),
