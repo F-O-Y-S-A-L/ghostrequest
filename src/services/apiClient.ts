@@ -142,6 +142,10 @@ const API_BASE_URL = (
 let inMemoryAccessToken: string | null = null;
 let refreshInFlight: Promise<AuthResponse | null> | null = null;
 
+export function getApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
 }
@@ -351,8 +355,12 @@ export const authApi = {
     return request<OAuthProvidersStatus>('/auth/oauth/providers');
   },
 
-  getOAuthUrl(provider: 'google' | 'github'): Promise<{ url: string }> {
-    return request<{ url: string }>(`/auth/oauth/${provider}/url`);
+  getOAuthUrl(
+    provider: 'google' | 'github',
+    mode?: 'login' | 'register',
+  ): Promise<{ url: string }> {
+    const query = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+    return request<{ url: string }>(`/auth/oauth/${provider}/url${query}`);
   },
 
   refresh: tryRefreshAccessToken,

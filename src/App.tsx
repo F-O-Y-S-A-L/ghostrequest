@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { ToastStack } from './components/ui/Toast';
 import { PREVIEW_TRACES } from './data/previewData';
 import { useAuth } from './hooks/useAuth';
@@ -6,25 +6,7 @@ import { useRouter } from './hooks/useRouter';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
 import { AppLayout } from './layouts/AppLayout';
 import { PublicFooter, PublicHeader } from './layouts/PublicHeader';
-import { AlertsPage } from './pages/AlertsPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ApiKeysPage } from './pages/ApiKeysPage';
-import { DocsPage, type DocSection } from './pages/DocsPage';
-import { ErrorDetailsPage } from './pages/ErrorDetailsPage';
-import { ErrorsPage } from './pages/ErrorsPage';
-import { FeedbackPage } from './pages/FeedbackPage';
-import { LandingPage } from './pages/LandingPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { LoginPage } from './pages/auth/LoginPage';
-import { RegisterPage } from './pages/auth/RegisterPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { ProjectsPage } from './pages/ProjectsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TraceDetailsPage } from './pages/TraceDetailsPage';
-import { TraceExplorerPage } from './pages/TraceExplorerPage';
+import type { DocSection } from './pages/DocsPage';
 import {
   ApiClientError,
   apiKeysApi,
@@ -38,6 +20,82 @@ import {
   type ProjectTraceStatsResponse,
 } from './services/apiClient';
 import type { ApiKey, Project, TraceTimeRange } from './types';
+
+const AlertsPage = lazy(() =>
+  import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })),
+);
+const ApiKeysPage = lazy(() =>
+  import('./pages/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
+);
+const DocsPage = lazy(() =>
+  import('./pages/DocsPage').then((m) => ({ default: m.DocsPage })),
+);
+const ErrorDetailsPage = lazy(() =>
+  import('./pages/ErrorDetailsPage').then((m) => ({ default: m.ErrorDetailsPage })),
+);
+const ErrorsPage = lazy(() =>
+  import('./pages/ErrorsPage').then((m) => ({ default: m.ErrorsPage })),
+);
+const FeedbackPage = lazy(() =>
+  import('./pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
+);
+const LandingPage = lazy(() =>
+  import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/auth/ForgotPasswordPage').then((m) => ({
+    default: m.ForgotPasswordPage,
+  })),
+);
+const LoginPage = lazy(() =>
+  import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })),
+);
+const RegisterPage = lazy(() =>
+  import('./pages/auth/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import('./pages/auth/ResetPasswordPage').then((m) => ({
+    default: m.ResetPasswordPage,
+  })),
+);
+const VerifyEmailPage = lazy(() =>
+  import('./pages/auth/VerifyEmailPage').then((m) => ({
+    default: m.VerifyEmailPage,
+  })),
+);
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+);
+const OverviewPage = lazy(() =>
+  import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })),
+);
+const ProjectsPage = lazy(() =>
+  import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const TraceDetailsPage = lazy(() =>
+  import('./pages/TraceDetailsPage').then((m) => ({ default: m.TraceDetailsPage })),
+);
+const TraceExplorerPage = lazy(() =>
+  import('./pages/TraceExplorerPage').then((m) => ({ default: m.TraceExplorerPage })),
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      className="flex min-h-[240px] w-full items-center justify-center bg-canvas text-xs text-ink-muted"
+      role="status"
+      aria-live="polite"
+    >
+      Loading…
+    </div>
+  );
+}
 
 function toUiProject(project: BackendProject): Project {
   return {
@@ -283,18 +341,20 @@ export default function App() {
   if (route.pattern === '/auth/login') {
     return (
       <>
-        <LoginPage
-          resetSuccess={route.query.reset === '1'}
-          onLogin={async (email, password) => {
-            await auth.login(email, password);
-            workspace.notify('Signed in', 'Authenticated with Ghost Request API.', 'success');
-          }}
-          onOAuthSuccess={async () => {
-            await auth.completeOAuthSession();
-            workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
-          }}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <LoginPage
+            resetSuccess={route.query.reset === '1'}
+            onLogin={async (email, password) => {
+              await auth.login(email, password);
+              workspace.notify('Signed in', 'Authenticated with Ghost Request API.', 'success');
+            }}
+            onOAuthSuccess={async () => {
+              await auth.completeOAuthSession();
+              workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
+            }}
+            onNavigate={navigate}
+          />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -302,24 +362,26 @@ export default function App() {
   if (route.pattern === '/auth/register') {
     return (
       <>
-        <RegisterPage
-          onRegister={async (input) => {
-            const res = await auth.register(input);
-            workspace.notify(
-              'Check your email',
-              res.emailSent
-                ? `We sent a 6-digit verification code to ${res.email}.`
-                : 'Account created. Configure SMTP to deliver verification codes.',
-              res.emailSent ? 'success' : 'neutral',
-            );
-            return res;
-          }}
-          onOAuthSuccess={async () => {
-            await auth.completeOAuthSession();
-            workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
-          }}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <RegisterPage
+            onRegister={async (input) => {
+              const res = await auth.register(input);
+              workspace.notify(
+                'Check your email',
+                res.emailSent
+                  ? `We sent a 6-digit verification code to ${res.email}.`
+                  : 'Account created. Configure SMTP to deliver verification codes.',
+                res.emailSent ? 'success' : 'neutral',
+              );
+              return res;
+            }}
+            onOAuthSuccess={async () => {
+              await auth.completeOAuthSession();
+              workspace.notify('Signed in', 'Authenticated via OAuth provider.', 'success');
+            }}
+            onNavigate={navigate}
+          />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -328,18 +390,20 @@ export default function App() {
     const cooldownParam = Number(route.query.cooldown);
     return (
       <>
-        <VerifyEmailPage
-          initialEmail={route.query.email || ''}
-          initialCooldownSeconds={
-            Number.isFinite(cooldownParam) && cooldownParam > 0 ? cooldownParam : 60
-          }
-          emailDeliveryWarning={route.query.sent === '0'}
-          onVerify={async (email, code) => {
-            await auth.verifyEmail(email, code);
-            workspace.notify('Email verified', 'Your account is now active.', 'success');
-          }}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <VerifyEmailPage
+            initialEmail={route.query.email || ''}
+            initialCooldownSeconds={
+              Number.isFinite(cooldownParam) && cooldownParam > 0 ? cooldownParam : 60
+            }
+            emailDeliveryWarning={route.query.sent === '0'}
+            onVerify={async (email, code) => {
+              await auth.verifyEmail(email, code);
+              workspace.notify('Email verified', 'Your account is now active.', 'success');
+            }}
+            onNavigate={navigate}
+          />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -347,7 +411,9 @@ export default function App() {
   if (route.pattern === '/auth/forgot-password') {
     return (
       <>
-        <ForgotPasswordPage onNavigate={navigate} />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <ForgotPasswordPage onNavigate={navigate} />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -355,17 +421,19 @@ export default function App() {
   if (route.pattern === '/auth/reset-password') {
     return (
       <>
-        <ResetPasswordPage
-          token={route.query.token || ''}
-          onResetComplete={() => {
-            workspace.notify(
-              'Password updated',
-              'All previous sessions were signed out. Please sign in again.',
-              'success',
-            );
-          }}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <ResetPasswordPage
+            token={route.query.token || ''}
+            onResetComplete={() => {
+              workspace.notify(
+                'Password updated',
+                'All previous sessions were signed out. Please sign in again.',
+                'success',
+              );
+            }}
+            onNavigate={navigate}
+          />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -386,7 +454,9 @@ export default function App() {
   if (route.pattern === '/') {
     return (
       <>
-        <LandingPage isAuthenticated={auth.isAuthenticated} onNavigate={navigate} />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <LandingPage isAuthenticated={auth.isAuthenticated} onNavigate={navigate} />
+        </Suspense>
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
       </>
     );
@@ -401,10 +471,20 @@ export default function App() {
           activePage="docs"
         />
         <main className="flex-1 mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
-          <DocsPage initialSection={docSection} onNavigate={navigate} />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <DocsPage initialSection={docSection} onNavigate={navigate} />
+          </Suspense>
         </main>
         <PublicFooter onNavigate={navigate} />
         <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </div>
+    );
+  }
+
+  if (auth.isCheckingSession) {
+    return (
+      <div className="min-h-dvh bg-canvas text-ink flex items-center justify-center">
+        <RouteLoadingFallback />
       </div>
     );
   }
@@ -741,7 +821,9 @@ export default function App() {
         }
         fullBleed={isFullBleedRoute}
       >
-        {renderPage()}
+        <Suspense fallback={<RouteLoadingFallback />}>
+          {renderPage()}
+        </Suspense>
       </AppLayout>
       <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
     </>

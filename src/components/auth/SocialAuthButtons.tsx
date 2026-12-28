@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { ApiClientError, authApi } from "../../services/apiClient";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { ApiClientError, authApi, getApiBaseUrl } from '../../services/apiClient';
+import {
+  getAllowedOAuthOrigins,
+  getPopupWindowFeatures,
+  isPopupClosed,
+  parseOAuthCallbackMessage,
+} from '../../utils/oauthPopup';
 
 interface SocialAuthButtonsProps {
-  mode: "login" | "register";
+  mode: 'login' | 'register';
   disabled?: boolean;
   onSuccess: () => Promise<void>;
   onError: (message: string) => void;
 }
 
-type Provider = "google" | "github";
+type Provider = 'google' | 'github';
 
 function GoogleIcon() {
   return (
@@ -36,11 +42,7 @@ function GoogleIcon() {
 
 function GitHubIcon() {
   return (
-    <svg
-      className="h-4 w-4 shrink-0 fill-current"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
+    <svg className="h-4 w-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
     </svg>
   );
@@ -55,6 +57,9 @@ export function SocialAuthButtons({
   const [activeProvider, setActiveProvider] = useState<Provider | null>(null);
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const attemptIdRef = useRef(0);
+  const settledRef = useRef(true);
+  const mountedRef = useRef(true);
   const onSuccessRef = useRef(onSuccess);
   const onErrorRef = useRef(onError);
   onSuccessRef.current = onSuccess;
@@ -67,62 +72,160 @@ export function SocialAuthButtons({
     }
   }, []);
 
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      if (!popupRef.current || event.source !== popupRef.current) return;
+  const closePopupSafely = useCallback((popup: Window | null) => {
+    if (!popup) return;
+    try {
+      if (!popup.closed) {
+        popup.close();
+      }
+    } catch {
+      // Ignore cross-origin close errors.
+    }
+  }, []);
 
-      const data = event.data as { type?: string; error?: string } | null;
-      if (!data?.type) return;
+  const resetPopupState = useCallback(
+    (shouldClose = false) => {
+      stopPolling();
+      const popup = popupRef.current;
+      popupRef.current = null;
+      if (shouldClose) {
+        closePopupSafely(popup);
+      }
+    },
+    [closePopupSafely, stopPolling],
+  );
 
-      if (data.type === "OAUTH_AUTH_SUCCESS") {
-        stopPolling();
-        popupRef.current = null;
-        void onSuccessRef
-          .current()
-          .catch((err) => {
-            onErrorRef.current(
-              err instanceof Error
-                ? err.message
-                : "Unable to complete sign-in after OAuth callback.",
-            );
-          })
-          .finally(() => {
+  const finalizeSuccess = useCallback(
+    (attemptId: number, silentOnFailure = false) => {
+      if (settledRef.current || attemptId !== attemptIdRef.current) return;
+      settledRef.current = true;
+      resetPopupState(false);
+
+      void onSuccessRef
+        .current()
+        .catch((err) => {
+          if (!mountedRef.current || silentOnFailure || attemptId !== attemptIdRef.current) {
+            return;
+          }
+          onErrorRef.current(
+            err instanceof Error
+              ? err.message
+              : 'Unable to complete sign-in after OAuth callback.',
+          );
+        })
+        .finally(() => {
+          if (mountedRef.current && attemptId === attemptIdRef.current) {
             setActiveProvider(null);
-          });
-      } else if (data.type === "OAUTH_AUTH_ERROR") {
-        stopPolling();
-        popupRef.current = null;
-        setActiveProvider(null);
-        onErrorRef.current(data.error || "OAuth authentication failed.");
+          }
+        });
+    },
+    [resetPopupState],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    const handleMessage = (event: MessageEvent) => {
+      const allowedOrigins = getAllowedOAuthOrigins(window.location.origin, getApiBaseUrl());
+      const message = parseOAuthCallbackMessage(event, popupRef.current, allowedOrigins);
+      if (!message) return;
+
+      const currentAttempt = attemptIdRef.current;
+      if (settledRef.current) return;
+
+      if (message.type === 'OAUTH_AUTH_SUCCESS') {
+        finalizeSuccess(currentAttempt, false);
+      } else if (message.type === 'OAUTH_AUTH_ERROR') {
+        settledRef.current = true;
+        resetPopupState(true);
+        if (mountedRef.current) {
+          setActiveProvider(null);
+          onErrorRef.current(message.error || 'OAuth authentication failed.');
+        }
       }
     };
 
-    window.addEventListener("message", handleMessage);
+    window.addEventListener('message', handleMessage);
     return () => {
-      window.removeEventListener("message", handleMessage);
-      stopPolling();
+      mountedRef.current = false;
+      window.removeEventListener('message', handleMessage);
+      resetPopupState(true);
     };
-  }, [stopPolling]);
+  }, [finalizeSuccess, resetPopupState]);
 
   const startOAuth = async (provider: Provider) => {
-    onError("");
+    onError('');
+
+    // Open the popup synchronously within the user click gesture to avoid browser popup blockers.
+    const popup = window.open(
+      'about:blank',
+      'ghost_request_oauth_popup',
+      getPopupWindowFeatures(window),
+    );
+
+    if (!popup) {
+      setActiveProvider(null);
+      onError('Pop-ups were blocked by your browser. Please allow pop-ups and try again.');
+      return;
+    }
+
+    try {
+      popup.document.title = 'Connecting… — Ghost Request';
+    } catch {
+      // Ignore cross-origin restrictions if the named window was still on another origin.
+    }
+
+    resetPopupState(false);
+    const attemptId = ++attemptIdRef.current;
+    settledRef.current = false;
+    popupRef.current = popup;
     setActiveProvider(provider);
 
     try {
-      const { url } = await authApi.getOAuthUrl(provider);
-      window.location.assign(url);
+      const { url } = await authApi.getOAuthUrl(provider, mode);
+
+      if (!mountedRef.current || attemptId !== attemptIdRef.current || settledRef.current) {
+        closePopupSafely(popup);
+        return;
+      }
+
+      if (isPopupClosed(popup)) {
+        settledRef.current = true;
+        resetPopupState(false);
+        setActiveProvider(null);
+        return;
+      }
+
+      popup.location.replace(url);
+
+      pollTimerRef.current = window.setInterval(() => {
+        if (attemptId !== attemptIdRef.current || settledRef.current) {
+          stopPolling();
+          return;
+        }
+        if (!isPopupClosed(popup)) return;
+        // If a provider COOP header severed window.opener, attempt one silent session recovery via refresh cookie.
+        finalizeSuccess(attemptId, true);
+      }, 500);
     } catch (err) {
-      setActiveProvider(null);
-      onError(
-        err instanceof ApiClientError
-          ? err.message
-          : `Unable to start ${provider === "google" ? "Google" : "GitHub"} sign-in.`,
-      );
+      if (attemptId !== attemptIdRef.current) {
+        closePopupSafely(popup);
+        return;
+      }
+      settledRef.current = true;
+      resetPopupState(true);
+      if (mountedRef.current) {
+        setActiveProvider(null);
+        onError(
+          err instanceof ApiClientError
+            ? err.message
+            : `Unable to start ${provider === 'google' ? 'Google' : 'GitHub'} sign-in.`,
+        );
+      }
     }
   };
 
-  const verb = mode === "login" ? "Continue" : "Sign up";
+  const verb = mode === 'login' ? 'Continue' : 'Sign up';
   const busy = disabled || activeProvider !== null;
 
   return (
@@ -130,46 +233,36 @@ export function SocialAuthButtons({
       <div className="space-y-2.5">
         <button
           type="button"
-          onClick={() => void startOAuth("google")}
+          onClick={() => void startOAuth('google')}
           disabled={busy}
           className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
         >
-          {activeProvider === "google" ? (
+          {activeProvider === 'google' ? (
             <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
           ) : (
             <GoogleIcon />
           )}
-          <span>
-            {activeProvider === "google"
-              ? "Connecting…"
-              : `${verb} with Google`}
-          </span>
+          <span>{activeProvider === 'google' ? 'Connecting…' : `${verb} with Google`}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => void startOAuth("github")}
+          onClick={() => void startOAuth('github')}
           disabled={busy}
           className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
         >
-          {activeProvider === "github" ? (
+          {activeProvider === 'github' ? (
             <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
           ) : (
             <GitHubIcon />
           )}
-          <span>
-            {activeProvider === "github"
-              ? "Connecting…"
-              : `${verb} with GitHub`}
-          </span>
+          <span>{activeProvider === 'github' ? 'Connecting…' : `${verb} with GitHub`}</span>
         </button>
       </div>
 
       <div className="relative flex items-center" aria-hidden="true">
         <div className="flex-1 border-t border-line" />
-        <span className="px-3 text-[12px] text-ink-muted">
-          or continue with email
-        </span>
+        <span className="px-3 text-[12px] text-ink-muted">or continue with email</span>
         <div className="flex-1 border-t border-line" />
       </div>
     </div>

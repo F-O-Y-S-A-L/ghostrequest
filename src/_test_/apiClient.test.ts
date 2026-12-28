@@ -159,4 +159,55 @@ describe('apiClient', () => {
     const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
     expect(retryHeaders.get('Authorization')).toBe('Bearer fresh-token');
   });
+
+  it('passes optional mode query parameter on getOAuthUrl while keeping existing contract', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { url: 'https://accounts.google.com/auth' } }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ success: true, data: { url: 'https://github.com/login/oauth/authorize' } }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await authApi.getOAuthUrl('google', 'register');
+    await authApi.getOAuthUrl('github');
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/auth/oauth/google/url?mode=register');
+    expect(fetchMock.mock.calls[0][1]?.credentials).toBe('include');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/auth/oauth/github/url');
+  });
+
+  it('deduplicates concurrent refresh calls into one request and updates in-memory access token', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: {
+          accessToken: 'oauth-access-token',
+          user: {
+            id: 'u-oauth',
+            name: 'OAuth User',
+            email: 'oauth@example.com',
+            organization: 'Personal Workspace',
+            role: 'Developer',
+            emailVerified: true,
+            authProviders: ['google'],
+            lastLoginAt: '2026-12-27T00:00:00.000Z',
+            createdAt: '2026-12-27T00:00:00.000Z',
+            updatedAt: '2026-12-27T00:00:00.000Z',
+          },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [r1, r2] = await Promise.all([authApi.refresh(), authApi.refresh()]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(r1?.user.id).toBe('u-oauth');
+    expect(r2?.user.id).toBe('u-oauth');
+    expect(getAccessToken()).toBe('oauth-access-token');
+    expect(fetchMock.mock.calls[0][1]?.credentials).toBe('include');
+  });
 });

@@ -1,65 +1,40 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiClientError,
   authApi,
   type BackendUser,
 } from '../services/apiClient';
 
-const SESSION_HINT_KEY = 'ghost_request_session_hint';
-
-function hasSessionHint(): boolean {
-  try {
-    return window.localStorage.getItem(SESSION_HINT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function setSessionHint(active: boolean): void {
-  try {
-    if (active) {
-      window.localStorage.setItem(SESSION_HINT_KEY, '1');
-    } else {
-      window.localStorage.removeItem(SESSION_HINT_KEY);
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts.
-  }
-}
-
 export function useAuth() {
   const [user, setUser] = useState<BackendUser | null>(null);
-  const [isCheckingSession, setIsCheckingSession] = useState(() => hasSessionHint());
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const sessionEpochRef = useRef(0);
 
   useEffect(() => {
-    if (!hasSessionHint()) {
-      setIsCheckingSession(false);
-      return;
-    }
-
     let active = true;
+    const initEpoch = sessionEpochRef.current;
+
     (async () => {
       try {
         const refreshed = await authApi.refresh();
-        if (active) {
-          if (refreshed?.user) {
-            setUser(refreshed.user);
-          } else {
-            setSessionHint(false);
-          }
+        if (active && sessionEpochRef.current === initEpoch && refreshed?.user) {
+          setUser(refreshed.user);
         }
       } finally {
-        if (active) setIsCheckingSession(false);
+        if (active) {
+          setIsCheckingSession(false);
+        }
       }
     })();
+
     return () => {
       active = false;
     };
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
+    sessionEpochRef.current += 1;
     const res = await authApi.login({ email, password });
-    setSessionHint(true);
     setUser(res.user);
     return res.user;
   }, []);
@@ -77,28 +52,32 @@ export function useAuth() {
   );
 
   const verifyEmail = useCallback(async (email: string, code: string) => {
+    sessionEpochRef.current += 1;
     const res = await authApi.verifyEmail({ email, code });
-    setSessionHint(true);
     setUser(res.user);
     return res.user;
   }, []);
 
   const completeOAuthSession = useCallback(async () => {
+    const attemptEpoch = ++sessionEpochRef.current;
     const refreshed = await authApi.refresh();
     if (!refreshed?.user) {
       throw new ApiClientError(
-        'Could not establish a session after OAuth sign-in. Ensure third-party cookies are enabled.',
+        'Could not establish a session after OAuth sign-in. Ensure cookies are enabled and try again.',
         401,
       );
     }
-    setSessionHint(true);
-    setUser(refreshed.user);
+    if (sessionEpochRef.current === attemptEpoch) {
+      setUser(refreshed.user);
+      setIsCheckingSession(false);
+    }
     return refreshed.user;
   }, []);
 
   const clearSession = useCallback(() => {
-    setSessionHint(false);
+    sessionEpochRef.current += 1;
     setUser(null);
+    setIsCheckingSession(false);
   }, []);
 
   const logout = useCallback(async () => {
