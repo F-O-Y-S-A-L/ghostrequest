@@ -81,6 +81,10 @@ export function parseHash(rawHash: string): ParsedRoute {
       return { pattern: '/auth/forgot-password', path, params: {}, query };
     case '/auth/reset-password':
       return { pattern: '/auth/reset-password', path, params: {}, query };
+    case '/account/pending-deletion':
+      return { pattern: '/account/pending-deletion', path, params: {}, query };
+    case '/account/recover':
+      return { pattern: '/account/recover', path, params: {}, query };
     case '/overview':
       return { pattern: '/overview', path: '/overview', params: {}, query };
     default:

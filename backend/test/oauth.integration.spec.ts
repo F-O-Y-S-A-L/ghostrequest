@@ -9,6 +9,10 @@ import type { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { loadAppConfig } from '../src/config/app.config.js';
+import {
+  EmailProviderService,
+  type EmailSendRequest,
+} from '../src/modules/notifications/email-provider.service.js';
 import { createTestMongoServer } from './helpers/mongo-memory.js';
 
 describe('Google OAuth end-to-end persistence & config', () => {
@@ -17,6 +21,7 @@ describe('Google OAuth end-to-end persistence & config', () => {
   let app: INestApplication | undefined;
   let connection: Connection;
   let originalFetch: typeof fetch;
+  const sentEmails: EmailSendRequest[] = [];
 
   beforeAll(async () => {
     originalFetch = global.fetch;
@@ -35,10 +40,24 @@ describe('Google OAuth end-to-end persistence & config', () => {
     process.env.JWT_REFRESH_SECRET = 'y'.repeat(48);
     process.env.GOOGLE_CLIENT_ID = 'google-test-client-id';
     process.env.GOOGLE_CLIENT_SECRET = 'google-test-client-secret';
+    process.env.GITHUB_CLIENT_ID = 'github-test-client-id';
+    process.env.GITHUB_CLIENT_SECRET = 'github-test-client-secret';
+    process.env.OAUTH_CALLBACK_URL = 'http://127.0.0.1:4000/auth/callback';
+    process.env.THROTTLE_LIMIT = '500';
+    process.env.AUTH_THROTTLE_LIMIT = '100';
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(EmailProviderService)
+      .useValue({
+        isConfigured: () => true,
+        sendEmail: async (req: EmailSendRequest) => {
+          sentEmails.push(req);
+          return { configured: true, sent: true, skipped: false, messageId: `msg-${sentEmails.length}` };
+        },
+      })
+      .compile();
 
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1', {
@@ -60,6 +79,7 @@ describe('Google OAuth end-to-end persistence & config', () => {
   });
 
   beforeEach(async () => {
+    sentEmails.length = 0;
     await connection.collection('users').deleteMany({});
     await connection.collection('oauth_states').deleteMany({});
     await connection.collection('auth_tokens').deleteMany({});
@@ -285,4 +305,358 @@ describe('Google OAuth end-to-end persistence & config', () => {
     expect(loginCb.text).toContain('http://127.0.0.1:3000/#/overview');
     expect(await connection.collection('users').countDocuments({ email: 'repeat@example.com' })).toBe(1);
   });
+
+  it('registers POST /api/v1/auth/oauth/:provider/reauth-url once without conflicting routes', () => {
+    const expressApp = app!.getHttpAdapter().getInstance() as {
+      _router?: {
+        stack?: Array<{
+          route?: { path: string; methods: Record<string, boolean> };
+        }>;
+      };
+    };
+    const routes = (expressApp._router?.stack ?? [])
+      .map((layer) => layer.route)
+      .filter((r): r is { path: string; methods: Record<string, boolean> } => Boolean(r));
+
+    const reauthMatches = routes.filter(
+      (r) => r.path === '/api/v1/auth/oauth/:provider/reauth-url' && r.methods.post,
+    );
+    expect(reauthMatches).toHaveLength(1);
+
+    expect(
+      routes.some((r) => r.path === '/api/v1/auth/oauth/:provider/url' && r.methods.get),
+    ).toBe(true);
+    expect(routes.some((r) => r.path === '/auth/callback' && r.methods.get)).toBe(true);
+  });
+
+  it('rejects unauthenticated, invalid-provider, invalid-intent, and disallowed-origin requests on reauth-url', async () => {
+    const server = app!.getHttpServer();
+
+    // Unauthenticated requests for default (reauth_delete) and explicit reauth_delete must return 401
+    await request(server).post('/api/v1/auth/oauth/google/reauth-url').expect(401);
+    await request(server).post('/api/v1/auth/oauth/github/reauth-url').send({}).expect(401);
+    await request(server)
+      .post('/api/v1/auth/oauth/google/reauth-url')
+      .send({ intent: 'reauth_delete' })
+      .expect(401);
+    await request(server)
+      .post('/api/v1/auth/oauth/github/reauth-url')
+      .set('Authorization', 'Bearer invalid.jwt.token')
+      .send({ intent: 'reauth_delete' })
+      .expect(401);
+
+    // Invalid provider rejected with 400 (using reauth_cancel to avoid needing JWT)
+    await request(server)
+      .post('/api/v1/auth/oauth/facebook/reauth-url')
+      .send({ intent: 'reauth_cancel' })
+      .expect(400);
+
+    // Disallowed Origin rejected with 403
+    await request(server)
+      .post('/api/v1/auth/oauth/google/reauth-url')
+      .set('Origin', 'https://evil.example')
+      .send({ intent: 'reauth_cancel' })
+      .expect(403);
+
+    // Invalid cancelToken rejected with 400
+    await request(server)
+      .post('/api/v1/auth/oauth/google/reauth-url')
+      .send({ intent: 'reauth_cancel', cancelToken: 'invalid_token_value_123456' })
+      .expect(400);
+
+    // Sign in a real Google user to verify authenticated validation errors
+    const mockFetch = jest.fn<typeof fetch>();
+    global.fetch = mockFetch;
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: 'google-access-token' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            sub: 'google-val-001',
+            email: 'val@example.com',
+            email_verified: true,
+            name: 'Val User',
+          }),
+          { status: 200 },
+        ),
+      );
+    const startLogin = await request(server).get('/api/v1/auth/oauth/google/url').expect(200);
+    const loginNonce = (startLogin.headers['set-cookie'] as unknown as string[]).find((c) =>
+      c.startsWith('oauth_state_nonce='),
+    )!;
+    const loginState = new URL(startLogin.body.data.url as string).searchParams.get('state')!;
+    const cbRes = await request(server)
+      .get(`/auth/callback?code=code&state=${encodeURIComponent(loginState)}`)
+      .set('Cookie', loginNonce.split(';')[0])
+      .expect(200);
+    const refreshCookie = (cbRes.headers['set-cookie'] as unknown as string[]).find((c) =>
+      c.startsWith('gr_refresh_token='),
+    )!;
+    const refreshRes = await request(server)
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', refreshCookie.split(';')[0])
+      .expect(200);
+    const accessToken = refreshRes.body.data.accessToken as string;
+
+    // Invalid provider & invalid intent rejected with 400 for authenticated users too
+    await request(server)
+      .post('/api/v1/auth/oauth/twitter/reauth-url')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(400);
+
+    await request(server)
+      .post('/api/v1/auth/oauth/google/reauth-url')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ intent: 'login' })
+      .expect(400);
+  });
+
+  it('completes full Google and GitHub reauth_delete and reauth_cancel flows with CSRF state and single-use tokens', async () => {
+    const server = app!.getHttpServer();
+    const mockFetch = jest.fn<typeof fetch>();
+    global.fetch = mockFetch;
+
+    const mockGoogle = (sub: string, email: string) => {
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'g-tok' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ sub, email, email_verified: true, name: 'Google User' }),
+            { status: 200 },
+          ),
+        );
+    };
+
+    const mockGitHub = (id: number, email: string) => {
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'gh-tok' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ id, login: `gh-${id}`, name: 'GitHub User', email }),
+            { status: 200 },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify([{ email, primary: true, verified: true }]),
+            { status: 200 },
+          ),
+        );
+    };
+
+    const signInWithProvider = async (
+      provider: 'google' | 'github',
+      setupMock: () => void,
+    ): Promise<string> => {
+      setupMock();
+      const start = await request(server).get(`/api/v1/auth/oauth/${provider}/url`).expect(200);
+      const nonceCookie = (start.headers['set-cookie'] as unknown as string[]).find((c) =>
+        c.startsWith('oauth_state_nonce='),
+      )!;
+      const state = new URL(start.body.data.url as string).searchParams.get('state')!;
+      const cb = await request(server)
+        .get(`/auth/callback?code=c-${provider}&state=${encodeURIComponent(state)}`)
+        .set('Cookie', nonceCookie.split(';')[0])
+        .expect(200);
+      const refreshCookie = (cb.headers['set-cookie'] as unknown as string[]).find((c) =>
+        c.startsWith('gr_refresh_token='),
+      )!;
+      const refreshed = await request(server)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', refreshCookie.split(';')[0])
+        .expect(200);
+      return refreshed.body.data.accessToken as string;
+    };
+
+    const extractReauthToken = (html: string): string => {
+      const match = html.match(/"reauthToken":"([^"]+)"/);
+      expect(match).toBeTruthy();
+      return match![1];
+    };
+
+    const runCase = async (
+      provider: 'google' | 'github',
+      accountMock: () => void,
+      wrongAccountMock: () => void,
+    ) => {
+      const accessToken = await signInWithProvider(provider, accountMock);
+      // Seed a second linked account to verify 403 mismatch (distinct from 401 unlinked account).
+      await signInWithProvider(provider, wrongAccountMock);
+
+      // 1. Start reauth_delete via POST /api/v1/auth/oauth/:provider/reauth-url
+      const deleteStart = await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Origin', 'http://127.0.0.1:3000')
+        .expect(200);
+      const deleteAuthUrl = new URL(deleteStart.body.data.url as string);
+      expect(deleteAuthUrl.searchParams.get('redirect_uri')).toBe(
+        'http://127.0.0.1:4000/auth/callback',
+      );
+      const deleteNonce = (deleteStart.headers['set-cookie'] as unknown as string[]).find((c) =>
+        c.startsWith('oauth_state_nonce='),
+      )!;
+      const deleteState = deleteAuthUrl.searchParams.get('state')!;
+
+      // Invalid state rejected (400)
+      await request(server)
+        .get('/auth/callback?code=any&state=not-a-real-state')
+        .set('Cookie', deleteNonce.split(';')[0])
+        .expect(400);
+
+      // Missing nonce cookie rejected (400) without consuming valid state
+      await request(server)
+        .get(`/auth/callback?code=any&state=${encodeURIComponent(deleteState)}`)
+        .expect(400);
+
+      // Wrong linked OAuth account rejected (403 OAUTH_REAUTH_MISMATCH)
+      const mismatchStart = await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ intent: 'reauth_delete' })
+        .expect(200);
+      const mismatchNonce = (mismatchStart.headers['set-cookie'] as unknown as string[]).find((c) =>
+        c.startsWith('oauth_state_nonce='),
+      )!;
+      const mismatchState = new URL(mismatchStart.body.data.url as string).searchParams.get('state')!;
+      wrongAccountMock();
+      const mismatchCb = await request(server)
+        .get(`/auth/callback?code=wrong&state=${encodeURIComponent(mismatchState)}`)
+        .set('Cookie', mismatchNonce.split(';')[0])
+        .expect(403);
+      expect(mismatchCb.text).toContain('OAUTH_REAUTH_ERROR');
+      expect(mismatchCb.text).toContain('OAUTH_REAUTH_MISMATCH');
+
+      // Matching account succeeds, returns reauthToken, and sets NO refresh cookie
+      accountMock();
+      const deleteCb = await request(server)
+        .get(`/auth/callback?code=ok&state=${encodeURIComponent(deleteState)}`)
+        .set('Cookie', deleteNonce.split(';')[0])
+        .expect(200);
+      expect(deleteCb.text).toContain('OAUTH_REAUTH_SUCCESS');
+      expect(deleteCb.text).toContain('"intent":"reauth_delete"');
+      const deleteCbCookies = (deleteCb.headers['set-cookie'] as unknown as string[] | undefined) ?? [];
+      expect(deleteCbCookies.some((c) => c.startsWith('gr_refresh_token='))).toBe(false);
+      const deleteReauthToken = extractReauthToken(deleteCb.text);
+
+      // Replay of consumed state fails
+      await request(server)
+        .get(`/auth/callback?code=ok&state=${encodeURIComponent(deleteState)}`)
+        .set('Cookie', deleteNonce.split(';')[0])
+        .expect(400);
+
+      // Schedule deletion with the one-time reauthToken
+      const reqDel = await request(server)
+        .post('/api/v1/auth/account/request-deletion')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ confirmation: 'DELETE', reauthToken: deleteReauthToken })
+        .expect(200);
+      expect(reqDel.body.data.status).toBe('pending_deletion');
+
+      // JWT is now revoked
+      await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ intent: 'reauth_delete' })
+        .expect(401);
+
+      // Replaying the same reauthToken fails
+      await request(server)
+        .post('/api/v1/auth/account/cancel-deletion')
+        .send({ reauthToken: deleteReauthToken })
+        .expect(401);
+
+      // 2. Start reauth_cancel via POST /api/v1/auth/oauth/:provider/reauth-url (unauthenticated recovery flow)
+      const latestEmail = sentEmails[sentEmails.length - 1];
+      const cancelTokenMatch = latestEmail?.text.match(/[?&]token=([A-Za-z0-9_-]+)/);
+      expect(cancelTokenMatch).toBeTruthy();
+      const cancelToken = decodeURIComponent(cancelTokenMatch![1]);
+
+      // Wrong OAuth user cannot cancel someone else's bound recovery link
+      const boundMismatchStart = await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .set('Origin', 'http://127.0.0.1:3000')
+        .send({ intent: 'reauth_cancel', cancelToken })
+        .expect(200);
+      const boundMismatchNonce = (
+        boundMismatchStart.headers['set-cookie'] as unknown as string[]
+      ).find((c) => c.startsWith('oauth_state_nonce='))!;
+      const boundMismatchState = new URL(
+        boundMismatchStart.body.data.url as string,
+      ).searchParams.get('state')!;
+      wrongAccountMock();
+      const boundMismatchCb = await request(server)
+        .get(`/auth/callback?code=wrong-cancel&state=${encodeURIComponent(boundMismatchState)}`)
+        .set('Cookie', boundMismatchNonce.split(';')[0])
+        .expect(403);
+      expect(boundMismatchCb.text).toContain('OAUTH_REAUTH_MISMATCH');
+
+      const cancelStart = await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .set('Origin', 'http://127.0.0.1:3000')
+        .send({ intent: 'reauth_cancel', cancelToken })
+        .expect(200);
+      const cancelAuthUrl = new URL(cancelStart.body.data.url as string);
+      expect(cancelAuthUrl.searchParams.get('redirect_uri')).toBe(
+        'http://127.0.0.1:4000/auth/callback',
+      );
+      const cancelNonce = (cancelStart.headers['set-cookie'] as unknown as string[]).find((c) =>
+        c.startsWith('oauth_state_nonce='),
+      )!;
+      const cancelState = cancelAuthUrl.searchParams.get('state')!;
+
+      accountMock();
+      const cancelCb = await request(server)
+        .get(`/auth/callback?code=cancel-ok&state=${encodeURIComponent(cancelState)}`)
+        .set('Cookie', cancelNonce.split(';')[0])
+        .expect(200);
+      expect(cancelCb.text).toContain('OAUTH_REAUTH_SUCCESS');
+      expect(cancelCb.text).toContain('"intent":"reauth_cancel"');
+      const cancelReauthToken = extractReauthToken(cancelCb.text);
+
+      // Restore account via single-use reauth_cancel token
+      const cancelRes = await request(server)
+        .post('/api/v1/auth/account/cancel-deletion')
+        .send({ reauthToken: cancelReauthToken, cancelToken })
+        .expect(200);
+      expect(cancelRes.body.data.cancelled).toBe(true);
+      expect(cancelRes.body.data.requiresLogin).toBe(true);
+
+      // Active account cannot receive a reauth_cancel token
+      const activeCancelStart = await request(server)
+        .post(`/api/v1/auth/oauth/${provider}/reauth-url`)
+        .send({ intent: 'reauth_cancel' })
+        .expect(200);
+      const activeCancelNonce = (activeCancelStart.headers['set-cookie'] as unknown as string[]).find(
+        (c) => c.startsWith('oauth_state_nonce='),
+      )!;
+      const activeCancelState = new URL(activeCancelStart.body.data.url as string).searchParams.get(
+        'state',
+      )!;
+      accountMock();
+      const activeCancelCb = await request(server)
+        .get(`/auth/callback?code=active-cancel&state=${encodeURIComponent(activeCancelState)}`)
+        .set('Cookie', activeCancelNonce.split(';')[0])
+        .expect(400);
+      expect(activeCancelCb.text).toContain('ACCOUNT_NOT_PENDING_DELETION');
+    };
+
+    await runCase(
+      'google',
+      () => mockGoogle('g-reauth-100', 'g-reauth@example.com'),
+      () => mockGoogle('g-other-999', 'g-other@example.com'),
+    );
+    await runCase(
+      'github',
+      () => mockGitHub(42001, 'gh-reauth@example.com'),
+      () => mockGitHub(99999, 'gh-other@example.com'),
+    );
+  });
 });
+

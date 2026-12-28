@@ -1,7 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
-export type AuthTokenType = 'email_verification' | 'password_reset';
+export type AuthTokenType =
+  | 'email_verification'
+  | 'password_reset'
+  | 'deletion_cancel'
+  | 'oauth_reauth';
 export type AuthTokenDocument = HydratedDocument<AuthToken>;
 
 @Schema({
@@ -12,16 +16,25 @@ export class AuthToken {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   userId!: Types.ObjectId;
 
-  @Prop({ type: String, required: true, enum: ['email_verification', 'password_reset'], index: true })
+  @Prop({
+    type: String,
+    required: true,
+    enum: ['email_verification', 'password_reset', 'deletion_cancel', 'oauth_reauth'],
+    index: true,
+  })
   type!: AuthTokenType;
 
   /**
    * Never store plaintext codes or tokens:
    * - For email_verification: Argon2id hash of the 6-digit code.
-   * - For password_reset: SHA-256 hex digest of a 256-bit random token.
+   * - For password_reset / deletion_cancel / oauth_reauth: SHA-256 hex digest of a 256-bit random token.
    */
   @Prop({ required: true, type: String })
   tokenHash!: string;
+
+  /** Optional scoped purpose (e.g., 'reauth_delete' | 'reauth_cancel' for oauth_reauth tokens). */
+  @Prop({ type: String, default: null, maxlength: 64 })
+  purpose!: string | null;
 
   @Prop({ type: Number, default: 0 })
   attempts!: number;

@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, type PipelineStage, Types } from 'mongoose';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { type Connection, FilterQuery, Model, type PipelineStage, Types } from 'mongoose';
 import {
   ErrorGroup,
   ErrorGroupDocument,
@@ -81,6 +81,7 @@ export class AlertsService {
     private readonly errorGroupModel: Model<ErrorGroupDocument>,
     private readonly projectsService: ProjectsService,
     private readonly notificationsService: NotificationsService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   private toRuleView(doc: AlertRuleDocument | Record<string, unknown>): AlertRuleView {
@@ -308,7 +309,28 @@ export class AlertsService {
 
   async evaluateAllEnabledRules(now = new Date()): Promise<EvaluationSummary> {
     const rules = await this.ruleModel.find({ enabled: true }).exec();
-    return this.evaluateRulesList(rules, now);
+    if (!this.connection?.db || rules.length === 0) {
+      return this.evaluateRulesList(rules, now);
+    }
+    const ownerIds = [...new Set(rules.map((r) => r.ownerId.toString()))]
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id));
+    if (ownerIds.length === 0) {
+      return { evaluatedCount: 0, triggeredCount: 0, skippedCooldownCount: 0, events: [] };
+    }
+    const inactiveUsers = await this.connection.db
+      .collection<{ _id: Types.ObjectId }>('users')
+      .find(
+        {
+          _id: { $in: ownerIds },
+          accountStatus: { $in: ['pending_deletion', 'deleting'] },
+        },
+        { projection: { _id: 1 } },
+      )
+      .toArray();
+    const inactiveSet = new Set(inactiveUsers.map((u) => u._id.toString()));
+    const activeRules = rules.filter((r) => !inactiveSet.has(r.ownerId.toString()));
+    return this.evaluateRulesList(activeRules, now);
   }
 
   private async evaluateRulesList(

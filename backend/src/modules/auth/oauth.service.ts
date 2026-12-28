@@ -8,10 +8,15 @@ import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Model } from 'mongoose';
+import { Types } from 'mongoose';
 import type { AppConfig } from '../../config/app.config.js';
 import type { OAuthProvider } from '../users/schemas/user.schema.js';
 import type { OAuthProfileInput } from './auth.service.js';
-import { OAuthState, OAuthStateDocument } from './schemas/oauth-state.schema.js';
+import {
+  OAuthState,
+  OAuthStateDocument,
+  type OAuthStateIntent,
+} from './schemas/oauth-state.schema.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_FETCH_TIMEOUT_MS = 10_000;
@@ -80,7 +85,7 @@ export function renderOAuthCallbackHtml(success: boolean, errorMessage?: string)
 </html>`;
 }
 
-export type OAuthIntent = 'login' | 'register';
+export type OAuthIntent = OAuthStateIntent;
 
 export interface OAuthAuthorizationResult {
   url: string;
@@ -147,6 +152,7 @@ export class OAuthService {
   async createAuthorizationUrl(
     provider: OAuthProvider,
     intent: OAuthIntent = 'login',
+    targetUserId?: string | null,
   ): Promise<OAuthAuthorizationResult> {
     if (provider === 'google') {
       if (!this.appConfig.googleClientId || !this.appConfig.googleClientSecret) {
@@ -169,10 +175,19 @@ export class OAuthService {
     const codeVerifier = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
 
+    const normalizedIntent: OAuthIntent =
+      intent === 'register' || intent === 'reauth_delete' || intent === 'reauth_cancel'
+        ? intent
+        : 'login';
+
     await this.oauthStateModel.create({
       stateHash: sha256Hex(state),
       provider,
-      intent: intent === 'register' ? 'register' : 'login',
+      intent: normalizedIntent,
+      targetUserId:
+        targetUserId && Types.ObjectId.isValid(targetUserId)
+          ? new Types.ObjectId(targetUserId)
+          : null,
       nonceHash: sha256Hex(nonce),
       codeVerifier,
       expiresAt,
@@ -214,7 +229,12 @@ export class OAuthService {
   async consumeState(
     incomingState: string | undefined,
     cookieNonce: string | undefined,
-  ): Promise<{ provider: OAuthProvider; codeVerifier: string; intent: OAuthIntent } | null> {
+  ): Promise<{
+    provider: OAuthProvider;
+    codeVerifier: string;
+    intent: OAuthIntent;
+    targetUserId: string | null;
+  } | null> {
     if (!incomingState) {
       this.logger.warn('OAuth state validation failed: missing_state_param');
       return null;
@@ -241,10 +261,18 @@ export class OAuthService {
       return null;
     }
 
+    const intent: OAuthIntent =
+      entry.intent === 'register' ||
+      entry.intent === 'reauth_delete' ||
+      entry.intent === 'reauth_cancel'
+        ? entry.intent
+        : 'login';
+
     return {
       provider: entry.provider,
       codeVerifier: entry.codeVerifier,
-      intent: entry.intent === 'register' ? 'register' : 'login',
+      intent,
+      targetUserId: entry.targetUserId ? entry.targetUserId.toString() : null,
     };
   }
 

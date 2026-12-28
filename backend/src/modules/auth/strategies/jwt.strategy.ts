@@ -35,6 +35,15 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (!user) {
       throw new UnauthorizedException('Account is no longer active.');
     }
+    if ((user.accountStatus ?? 'active') !== 'active') {
+      throw new UnauthorizedException({
+        message: 'This account is scheduled for deletion and cannot access protected resources.',
+        code: 'ACCOUNT_PENDING_DELETION',
+        scheduledDeletionAt: user.scheduledDeletionAt
+          ? user.scheduledDeletionAt.toISOString()
+          : undefined,
+      });
+    }
     const currentVersion = user.tokenVersion ?? 0;
     const tokenVersion = payload.tv ?? 0;
     if (tokenVersion !== currentVersion) {

@@ -43,6 +43,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
       email?: string;
       retryAfterSeconds?: number;
       attemptsRemaining?: number;
+      scheduledDeletionAt?: string;
+      deletionRequestedAt?: string;
     } = {};
 
     if (exception instanceof HttpException) {
@@ -59,6 +61,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
           email?: unknown;
           retryAfterSeconds?: unknown;
           attemptsRemaining?: unknown;
+          scheduledDeletionAt?: unknown;
+          deletionRequestedAt?: unknown;
         };
         message = body.message || exception.message;
         error = body.error || HttpStatus[statusCode] || 'Error';
@@ -79,6 +83,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
           Number.isFinite(body.attemptsRemaining)
         ) {
           meta.attemptsRemaining = body.attemptsRemaining;
+        }
+        if (
+          typeof body.scheduledDeletionAt === 'string' &&
+          body.scheduledDeletionAt.trim()
+        ) {
+          meta.scheduledDeletionAt = body.scheduledDeletionAt;
+        }
+        if (
+          typeof body.deletionRequestedAt === 'string' &&
+          body.deletionRequestedAt.trim()
+        ) {
+          meta.deletionRequestedAt = body.deletionRequestedAt;
         }
       }
     } else if (this.isBodyParserError(exception, 'entity.too.large')) {

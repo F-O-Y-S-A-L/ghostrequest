@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import type { Model } from 'mongoose';
+import type { Connection, Model } from 'mongoose';
+import { Types } from 'mongoose';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import request from 'supertest';
@@ -39,6 +40,8 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
   let notificationModel: Model<NotificationDocument>;
   const sentEmails: EmailSendRequest[] = [];
   let retentionService: RetentionService;
+  let dbConnection: Connection;
+  const e2eCronSecret = 'e2e_cron_secret_value_for_tests_12345';
 
   beforeAll(async () => {
     const sdk = (await import(pathToFileURL(sdkEntryPath).href)) as SdkModule;
@@ -54,6 +57,7 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
     process.env.THROTTLE_LIMIT = '500';
     process.env.AUTH_THROTTLE_LIMIT = '100';
     process.env.SWAGGER_ENABLED = 'false';
+    process.env.CRON_SECRET = e2eCronSecret;
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -63,7 +67,7 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
         isConfigured: () => false,
         sendEmail: async (req: EmailSendRequest) => {
           sentEmails.push(req);
-          if (/verification code|password/i.test(req.subject)) {
+          if (/verification code|password|deletion/i.test(req.subject)) {
             return { configured: true, sent: true, skipped: false, messageId: `test-${sentEmails.length}` };
           }
           return {
@@ -102,6 +106,7 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
     errorOccurrenceModel = moduleRef.get<Model<ErrorOccurrenceDocument>>(getModelToken(ErrorOccurrence.name));
     notificationModel = moduleRef.get<Model<NotificationDocument>>(getModelToken(Notification.name));
     retentionService = moduleRef.get<RetentionService>(RetentionService);
+    dbConnection = moduleRef.get<Connection>(getConnectionToken());
     await Promise.all([
       traceModel.syncIndexes(),
       spanModel.syncIndexes(),
@@ -854,18 +859,68 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
     expect(permDelRes.body.data.deleted.spans).toBeGreaterThanOrEqual(8);
     expect(permDelRes.body.data.deleted.apiKeys).toBe(1);
 
-    // Permanent account deletion removes User B and Project B cleanly
-    const accDelRes = await http
+    // Immediate DELETE /auth/account bypass is blocked in favor of the 30-day grace period
+    const blockedImmediate = await http
       .delete('/api/v1/auth/account')
       .set('Authorization', `Bearer ${tokenB}`)
-      .expect(200);
-    expect(accDelRes.body.data.deleted.user).toBe(1);
-    expect(accDelRes.body.data.projectsDeleted).toBe(1);
+      .expect(400);
+    expect(blockedImmediate.body.data ?? blockedImmediate.body).toEqual(
+      expect.objectContaining({
+        code: 'GRACE_PERIOD_REQUIRED',
+      }),
+    );
 
-    // Deleted User B token can no longer fetch /auth/me
+    // Schedule User B account deletion with password confirmation + typed DELETE
+    const reqDelRes = await http
+      .post('/api/v1/auth/account/request-deletion')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({ confirmation: 'DELETE', password: 'NewStrongPassword456!' })
+      .expect(200);
+    expect(reqDelRes.body.data.status).toBe('pending_deletion');
+    expect(reqDelRes.body.data.gracePeriodDays).toBe(30);
+
+    // Existing JWT is immediately invalidated
     await http
       .get('/api/v1/auth/me')
       .set('Authorization', `Bearer ${tokenB}`)
       .expect(401);
+
+    // Login while pending deletion returns 403 ACCOUNT_PENDING_DELETION
+    const blockedLogin = await http
+      .post('/api/v1/auth/login')
+      .send({ email: 'bob.e2e@example.com', password: 'NewStrongPassword456!' })
+      .expect(403);
+    expect(blockedLogin.body.code).toBe('ACCOUNT_PENDING_DELETION');
+
+    // Internal cron endpoint rejects unauthorized callers
+    await http.get('/api/v1/internal/cron/account-deletion').expect(401);
+    await http
+      .post('/api/v1/internal/cron/account-deletion')
+      .set('Authorization', 'Bearer wrong_secret')
+      .expect(401);
+
+    // Fast-forward User B's deadline past 30 days and trigger cron worker
+    const db = dbConnection.db!;
+    const bobDoc = await db.collection('users').findOne({ email: 'bob.e2e@example.com' });
+    expect(bobDoc).toBeTruthy();
+    await db
+      .collection('users')
+      .updateOne(
+        { _id: bobDoc!._id as Types.ObjectId },
+        { $set: { scheduledDeletionAt: new Date(Date.now() - 60_000) } },
+      );
+
+    const cronRes = await http
+      .post('/api/v1/internal/cron/account-deletion')
+      .set('Authorization', `Bearer ${e2eCronSecret}`)
+      .expect(200);
+    expect(cronRes.body.data.accountsDeleted).toBe(1);
+
+    const bobAfter = await db.collection('users').findOne({ _id: bobDoc!._id as Types.ObjectId });
+    expect(bobAfter).toBeNull();
+    const bobProjectsAfter = await db
+      .collection('projects')
+      .countDocuments({ ownerId: bobDoc!._id as Types.ObjectId });
+    expect(bobProjectsAfter).toBe(0);
   });
 });

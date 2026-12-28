@@ -7,19 +7,50 @@ import type { Request, Response } from 'express';
 import type { AppConfig } from '../../config/app.config.js';
 import { AuthService } from './auth.service.js';
 import { OAUTH_STATE_COOKIE_NAME, REFRESH_COOKIE_NAME } from './auth.controller.js';
+import type { OAuthIntent } from './oauth.service.js';
 import { OAuthService } from './oauth.service.js';
 
 function buildCallbackResponse(
   success: boolean,
   options: {
     errorMessage?: string;
+    errorCode?: string;
+    scheduledDeletionAt?: string | null;
     appUrl: string;
-    intent?: 'login' | 'register';
+    intent?: OAuthIntent;
+    provider?: string;
+    reauthToken?: string;
   },
 ): { html: string; csp: string } {
-  const payload = success
-    ? { type: 'OAUTH_AUTH_SUCCESS' }
-    : { type: 'OAUTH_AUTH_ERROR', error: options.errorMessage || 'Authentication failed.' };
+  const isReauth =
+    options.intent === 'reauth_delete' || options.intent === 'reauth_cancel';
+
+  const payload = isReauth
+    ? success
+      ? {
+          type: 'OAUTH_REAUTH_SUCCESS',
+          provider: options.provider,
+          reauthToken: options.reauthToken,
+          intent: options.intent,
+        }
+      : {
+          type: 'OAUTH_REAUTH_ERROR',
+          provider: options.provider,
+          intent: options.intent,
+          error: options.errorMessage || 'Re-authentication failed.',
+          ...(options.errorCode ? { code: options.errorCode } : {}),
+        }
+    : success
+      ? { type: 'OAUTH_AUTH_SUCCESS' }
+      : {
+          type: 'OAUTH_AUTH_ERROR',
+          error: options.errorMessage || 'Authentication failed.',
+          ...(options.errorCode ? { code: options.errorCode } : {}),
+          ...(options.scheduledDeletionAt
+            ? { scheduledDeletionAt: options.scheduledDeletionAt }
+            : {}),
+        };
+
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   let targetOrigin = '';
   try {
@@ -28,11 +59,15 @@ function buildCallbackResponse(
     targetOrigin = '';
   }
   const safeTargetOrigin = JSON.stringify(targetOrigin).replace(/</g, '\\u003c');
-  const fallbackRoute = success
-    ? options.intent === 'register'
-      ? '/#/onboarding'
-      : '/#/overview'
-    : '/#/auth/login';
+  const fallbackRoute = isReauth
+    ? options.intent === 'reauth_delete'
+      ? '/#/settings'
+      : '/#/account/recover'
+    : success
+      ? options.intent === 'register'
+        ? '/#/onboarding'
+        : '/#/overview'
+      : '/#/auth/login';
   const cleanAppUrl = options.appUrl
     .trim()
     .replace(/\/+$/, '')
@@ -41,11 +76,14 @@ function buildCallbackResponse(
     /</g,
     '\\u003c',
   );
+  // Never pass reauth tokens in fallback redirect URLs; only postMessage to targetOrigin.
   const scriptBody = `(function(){var msg=${safeJson};var origin=${safeTargetOrigin}||window.location.origin;if(window.opener){try{window.opener.postMessage(msg,origin);window.close();return;}catch(e){}}window.location.href=${safeFallbackUrl};})();`;
   const scriptHash = createHash('sha256').update(scriptBody, 'utf8').digest('base64');
   const statusText = success
-    ? 'Authentication successful. This window will close automatically.'
-    : 'Authentication failed. You can close this window and try again.';
+    ? isReauth
+      ? 'Identity verified. This window will close automatically.'
+      : 'Authentication successful. This window will close automatically.'
+    : 'Verification failed. You can close this window and try again.';
 
   const html = `<!doctype html>
 <html lang="en">
@@ -102,13 +140,23 @@ export class OAuthCallbackController {
     const sendHtml = (
       status: number,
       success: boolean,
-      message?: string,
-      intent?: 'login' | 'register',
+      options: {
+        message?: string;
+        errorCode?: string;
+        scheduledDeletionAt?: string | null;
+        intent?: OAuthIntent;
+        provider?: string;
+        reauthToken?: string;
+      } = {},
     ) => {
       const { html, csp } = buildCallbackResponse(success, {
-        errorMessage: message,
+        errorMessage: options.message,
+        errorCode: options.errorCode,
+        scheduledDeletionAt: options.scheduledDeletionAt,
         appUrl: this.appConfig.appUrl,
-        intent,
+        intent: options.intent,
+        provider: options.provider,
+        reauthToken: options.reauthToken,
       });
       // Allow popup postMessage back to the opener on /auth/callback only.
       res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
@@ -120,13 +168,12 @@ export class OAuthCallbackController {
       this.logger.warn(
         `OAuth callback rejected before state check: error=${oauthError || 'none'} hasCode=${Boolean(code)} host=${req.headers.host || 'unknown'}`,
       );
-      sendHtml(
-        400,
-        false,
-        oauthError === 'access_denied'
-          ? 'Sign-in was cancelled.'
-          : oauthError || 'Authorization failed.',
-      );
+      sendHtml(400, false, {
+        message:
+          oauthError === 'access_denied'
+            ? 'Sign-in was cancelled.'
+            : oauthError || 'Authorization failed.',
+      });
       return;
     }
 
@@ -135,7 +182,9 @@ export class OAuthCallbackController {
       this.logger.warn(
         `OAuth callback rejected on state validation: hasState=${Boolean(state)} hasNonceCookie=${Boolean(stateNonce)} host=${req.headers.host || 'unknown'}`,
       );
-      sendHtml(400, false, 'Invalid or expired OAuth session state. Please try again.');
+      sendHtml(400, false, {
+        message: 'Invalid or expired OAuth session state. Please try again.',
+      });
       return;
     }
 
@@ -145,6 +194,24 @@ export class OAuthCallbackController {
         code,
         consumed.codeVerifier,
       );
+
+      if (consumed.intent === 'reauth_delete' || consumed.intent === 'reauth_cancel') {
+        const reauth = await this.authService.authenticateOAuthForReauth(
+          profile,
+          consumed.intent,
+          consumed.targetUserId,
+        );
+        this.logger.log(
+          `OAuth re-auth callback succeeded: provider=${consumed.provider} intent=${consumed.intent}`,
+        );
+        sendHtml(200, true, {
+          intent: consumed.intent,
+          provider: consumed.provider,
+          reauthToken: reauth.reauthToken,
+        });
+        return;
+      }
+
       const result = await this.authService.authenticateOAuthProfile(profile);
 
       res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, {
@@ -159,23 +226,44 @@ export class OAuthCallbackController {
       this.logger.log(
         `OAuth callback succeeded: provider=${consumed.provider} intent=${consumed.intent} userId=${result.user.id}`,
       );
-      sendHtml(200, true, undefined, consumed.intent);
+      sendHtml(200, true, { intent: consumed.intent, provider: consumed.provider });
     } catch (err) {
       const errorObj = err as { name?: string; code?: number | string; message?: string };
-      const message =
+      let message =
         err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.';
+      let errorCode: string | undefined;
+      let scheduledDeletionAt: string | null = null;
+      if (err instanceof HttpException) {
+        const body = err.getResponse();
+        if (typeof body === 'object' && body !== null) {
+          const rec = body as Record<string, unknown>;
+          if (typeof rec.message === 'string') message = rec.message;
+          if (typeof rec.code === 'string') errorCode = rec.code;
+          if (typeof rec.scheduledDeletionAt === 'string') {
+            scheduledDeletionAt = rec.scheduledDeletionAt;
+          }
+        }
+      }
       const rawStatus = err instanceof HttpException ? err.getStatus() : 500;
       const status =
         rawStatus === 502 || rawStatus === 503 || rawStatus === 504 ? 500 : rawStatus;
       const codeTag =
         typeof errorObj?.code === 'number' || typeof errorObj?.code === 'string'
           ? ` code=${String(errorObj.code)}`
-          : '';
+          : errorCode
+            ? ` code=${errorCode}`
+            : '';
       this.logger.warn(
         `OAuth callback failed: provider=${consumed.provider} status=${status} errorName=${errorObj?.name || 'Error'}${codeTag} message=${message}`,
       );
       // Use 4xx/500 (never 502/503/504 which proxies may intercept).
-      sendHtml(status, false, message);
+      sendHtml(status, false, {
+        message,
+        errorCode,
+        scheduledDeletionAt,
+        intent: consumed.intent,
+        provider: consumed.provider,
+      });
     }
   }
 }

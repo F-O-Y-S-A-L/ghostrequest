@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { CheckCircle2 } from 'lucide-react';
+import { PasswordInput } from '../components/auth/PasswordInput';
+import { SocialAuthButtons } from '../components/auth/SocialAuthButtons';
 import { Button } from '../components/ui/Button';
 import { Input, Select, Textarea } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
@@ -20,7 +23,11 @@ interface SettingsPageProps {
   onUpdateProject: (id: string, patch: Partial<Project>) => void;
   onDeleteProject: (id: string) => void;
   onPermanentDeleteProject?: (id: string) => Promise<void>;
-  onDeleteAccount?: () => Promise<void>;
+  onDeleteAccount?: (payload: {
+    confirmation: 'DELETE';
+    password?: string;
+    reauthToken?: string;
+  }) => Promise<void>;
   onUpdatePreferences: (patch: Partial<WorkspacePreferences>) => void;
   onResetWorkspace: () => void;
 }
@@ -70,8 +77,19 @@ export function SettingsPage({
   const [permProjectInput, setPermProjectInput] = useState('');
   const [confirmDeleteAccountOpen, setConfirmDeleteAccountOpen] = useState(false);
   const [deleteAccountInput, setDeleteAccountInput] = useState('');
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState('');
+  const [deleteReauthToken, setDeleteReauthToken] = useState<string | null>(null);
+  const [deleteReauthProvider, setDeleteReauthProvider] = useState<'google' | 'github' | null>(
+    null,
+  );
   const [dangerBusy, setDangerBusy] = useState(false);
   const [dangerError, setDangerError] = useState<string | null>(null);
+
+  const authProviders = user.authProviders ?? [];
+  const hasPasswordAuth = authProviders.length === 0 || authProviders.includes('password');
+  const oauthDeleteProviders = authProviders.filter(
+    (p): p is 'google' | 'github' => p === 'google' || p === 'github',
+  );
 
   // Real configured usage limits (never fake quotas)
   const [limits, setLimits] = useState<PlatformLimitsResponse | null>(null);
@@ -255,27 +273,35 @@ export function SettingsPage({
               </form>
 
               {isAuthenticated && onDeleteAccount && (
-                <section className="border-t border-line pt-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1 max-w-lg">
-                    <h3 className="text-[14px] font-semibold text-status-err">
-                      Delete account &amp; all data
-                    </h3>
-                    <p className="text-[13px] text-ink-secondary leading-relaxed">
-                      Permanently deletes your account, every owned project, API keys, traces, spans,
-                      error groups, alerts, notifications, and feedback submissions. This cannot be undone.
-                    </p>
+                <section className="border-t border-line pt-6 space-y-4">
+                  <h3 className="text-[14px] font-semibold text-status-err">Danger zone</h3>
+                  <div className="flex flex-col gap-4 rounded-lg border border-status-err/25 bg-status-err-bg/40 p-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="space-y-1.5 max-w-lg">
+                      <p className="text-[13.5px] font-medium text-ink">
+                        Delete account (30-day grace period)
+                      </p>
+                      <p className="text-[13px] text-ink-secondary leading-relaxed">
+                        Scheduling deletion immediately signs you out, permanently revokes all project
+                        API keys, and stops telemetry ingestion. Your account and data are permanently
+                        erased after 30 days unless you cancel before the deadline. Previously revoked
+                        API keys remain revoked even if you recover your account.
+                      </p>
+                    </div>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setDeleteAccountInput('');
+                        setDeleteAccountPassword('');
+                        setDeleteReauthToken(null);
+                        setDeleteReauthProvider(null);
+                        setDangerError(null);
+                        setConfirmDeleteAccountOpen(true);
+                      }}
+                    >
+                      Delete account
+                    </Button>
                   </div>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => {
-                      setDeleteAccountInput('');
-                      setDangerError(null);
-                      setConfirmDeleteAccountOpen(true);
-                    }}
-                  >
-                    Delete account
-                  </Button>
                 </section>
               )}
             </>
@@ -714,42 +740,120 @@ export function SettingsPage({
 
       <Modal
         open={confirmDeleteAccountOpen}
-        onClose={() => setConfirmDeleteAccountOpen(false)}
-        title="Permanently delete account?"
-        description="Type DELETE to permanently remove your user account and cascade deletion across every project, API key, trace, span, error group, alert, notification, and feedback submission."
+        onClose={() => {
+          if (!dangerBusy) setConfirmDeleteAccountOpen(false);
+        }}
+        title="Schedule account deletion?"
+        description="Your sessions and all project API keys will be revoked immediately. Permanent erasure of all projects, traces, errors, alerts, notifications, and feedback runs after 30 days unless you cancel."
       >
-        <div className="space-y-3 pt-1">
+        <div className="space-y-4 pt-1">
           <Input
             label="Type DELETE to confirm"
             value={deleteAccountInput}
             onChange={(e) => setDeleteAccountInput(e.target.value)}
             placeholder="DELETE"
+            disabled={dangerBusy}
           />
-          {dangerError && (
-            <p className="text-[12.5px] text-status-err">{dangerError}</p>
+
+          {hasPasswordAuth && (
+            <PasswordInput
+              id="delete-account-password"
+              label="Current password"
+              autoComplete="current-password"
+              placeholder="Confirm with your password"
+              value={deleteAccountPassword}
+              onChange={(e) => setDeleteAccountPassword(e.target.value)}
+              disabled={dangerBusy || Boolean(deleteReauthToken)}
+            />
           )}
+
+          {oauthDeleteProviders.length > 0 && (
+            <div className="space-y-2">
+              {hasPasswordAuth && (
+                <div className="relative flex items-center" aria-hidden="true">
+                  <div className="flex-1 border-t border-line" />
+                  <span className="px-2.5 text-[11.5px] text-ink-muted">or re-verify via OAuth</span>
+                  <div className="flex-1 border-t border-line" />
+                </div>
+              )}
+              {deleteReauthToken ? (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-md border border-status-ok/30 bg-status-ok-bg px-3 py-2 text-[12.5px] text-status-ok"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>
+                    Identity verified with{' '}
+                    {deleteReauthProvider === 'github' ? 'GitHub' : 'Google'}.
+                  </span>
+                </div>
+              ) : (
+                <SocialAuthButtons
+                  mode="reauth_delete"
+                  providers={oauthDeleteProviders}
+                  disabled={dangerBusy}
+                  hideDivider
+                  onReauthSuccess={(token, provider) => {
+                    setDangerError(null);
+                    setDeleteReauthToken(token);
+                    setDeleteReauthProvider(provider);
+                  }}
+                  onError={(msg) => setDangerError(msg || null)}
+                />
+              )}
+            </div>
+          )}
+
+          {dangerError && (
+            <p role="alert" className="text-[12.5px] text-status-err">
+              {dangerError}
+            </p>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-1">
-            <Button variant="ghost" onClick={() => setConfirmDeleteAccountOpen(false)}>
+            <Button
+              variant="ghost"
+              disabled={dangerBusy}
+              onClick={() => setConfirmDeleteAccountOpen(false)}
+            >
               Cancel
             </Button>
             <Button
               variant="danger"
-              disabled={dangerBusy || deleteAccountInput.trim() !== 'DELETE' || !onDeleteAccount}
+              disabled={
+                dangerBusy ||
+                deleteAccountInput.trim() !== 'DELETE' ||
+                (!deleteReauthToken && (!hasPasswordAuth || !deleteAccountPassword)) ||
+                !onDeleteAccount
+              }
               onClick={() => {
                 if (!onDeleteAccount) return;
                 setDangerBusy(true);
                 setDangerError(null);
-                void onDeleteAccount()
+                void onDeleteAccount({
+                  confirmation: 'DELETE',
+                  password: deleteReauthToken ? undefined : deleteAccountPassword || undefined,
+                  reauthToken: deleteReauthToken ?? undefined,
+                })
                   .then(() => setConfirmDeleteAccountOpen(false))
-                  .catch((err) =>
+                  .catch((err) => {
+                    if (
+                      err instanceof ApiClientError &&
+                      err.code === 'INVALID_REAUTH_TOKEN'
+                    ) {
+                      setDeleteReauthToken(null);
+                      setDeleteReauthProvider(null);
+                    }
                     setDangerError(
-                      err instanceof ApiClientError ? err.message : 'Account deletion failed.',
-                    ),
-                  )
+                      err instanceof ApiClientError
+                        ? err.message
+                        : 'Unable to schedule account deletion.',
+                    );
+                  })
                   .finally(() => setDangerBusy(false));
               }}
             >
-              {dangerBusy ? 'Deleting…' : 'Delete account'}
+              {dangerBusy ? 'Scheduling…' : 'Schedule deletion'}
             </Button>
           </div>
         </div>

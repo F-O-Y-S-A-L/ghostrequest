@@ -36,6 +36,24 @@ describe('parseHash router', () => {
       params: {},
       query: { token: 'abc123' },
     });
+    expect(
+      parseHash('#/account/pending-deletion?email=a%40b.com&scheduled=2026-07-01T00%3A00%3A00.000Z&revoked=2'),
+    ).toEqual({
+      pattern: '/account/pending-deletion',
+      path: '/account/pending-deletion',
+      params: {},
+      query: {
+        email: 'a@b.com',
+        scheduled: '2026-07-01T00:00:00.000Z',
+        revoked: '2',
+      },
+    });
+    expect(parseHash('#/account/recover?token=rec_tok_123')).toEqual({
+      pattern: '/account/recover',
+      path: '/account/recover',
+      params: {},
+      query: { token: 'rec_tok_123' },
+    });
   });
 
   it('extracts and URI-decodes dynamic route parameters', () => {

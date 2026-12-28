@@ -12,6 +12,7 @@ import {
   Query,
   Req,
   Res,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -33,6 +34,11 @@ import {
 import { DataDeletionService } from '../deletion/data-deletion.service.js';
 import type { OAuthProvider } from '../users/schemas/user.schema.js';
 import { AuthService } from './auth.service.js';
+import {
+  CancelAccountDeletionDto,
+  OAuthReauthUrlDto,
+  RequestAccountDeletionDto,
+} from './dto/account-deletion.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -40,6 +46,7 @@ import { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { OAuthReauthGuard } from './guards/oauth-reauth.guard.js';
 import { OAuthService } from './oauth.service.js';
 
 export const REFRESH_COOKIE_NAME = 'gr_refresh_token';
@@ -155,8 +162,65 @@ export class AuthController {
       throw new BadRequestException('Unsupported OAuth provider. Use google or github.');
     }
     const provider: OAuthProvider = providerParam;
-    const intent = modeParam === 'register' ? 'register' : 'login';
+    const intent =
+      modeParam === 'register'
+        ? 'register'
+        : modeParam === 'reauth_cancel'
+          ? 'reauth_cancel'
+          : 'login';
     const { url, nonce } = await this.oauthService.createAuthorizationUrl(provider, intent);
+    const isHttps = this.oauthService.isHttpsContext();
+    res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? 'none' : 'lax',
+      path: '/auth/callback',
+      maxAge: 10 * 60 * 1000,
+    });
+    return { url };
+  }
+
+  @Post('oauth/:provider/reauth-url')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(OAuthReauthGuard)
+  @ApiBearerAuth()
+  @Throttle({ auth: {} })
+  @ApiOperation({
+    summary:
+      'Generate OAuth re-authentication URL for deletion confirmation (reauth_delete, JWT required) or recovery cancellation (reauth_cancel)',
+  })
+  async getOAuthReauthUrl(
+    @Param('provider') providerParam: string,
+    @Body() dto: OAuthReauthUrlDto,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    this.assertAllowedOrigin(req);
+    if (providerParam !== 'google' && providerParam !== 'github') {
+      throw new BadRequestException('Unsupported OAuth provider. Use google or github.');
+    }
+
+    const intent = dto?.intent === 'reauth_cancel' ? 'reauth_cancel' : 'reauth_delete';
+    let targetUserId: string | null = null;
+    if (intent === 'reauth_delete') {
+      if (!user?.sub) {
+        throw new UnauthorizedException(
+          'Authentication is required to re-authenticate for account deletion.',
+        );
+      }
+      targetUserId = user.sub;
+    } else if (dto?.cancelToken) {
+      targetUserId = await this.authService.resolvePendingDeletionUserIdForCancelToken(
+        dto.cancelToken,
+      );
+    }
+
+    const { url, nonce } = await this.oauthService.createAuthorizationUrl(
+      providerParam,
+      intent,
+      targetUserId,
+    );
     const isHttps = this.oauthService.isHttpsContext();
     res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
       httpOnly: true,
@@ -216,23 +280,70 @@ export class AuthController {
     return this.authService.getCurrentUser(user.sub);
   }
 
+  @Post('account/request-deletion')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ auth: {} })
+  @ApiOperation({
+    summary:
+      'Schedule account deletion with a 30-day grace period, immediately revoking all sessions and API keys',
+  })
+  async requestAccountDeletion(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: RequestAccountDeletionDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    this.assertAllowedOrigin(req);
+    const result = await this.authService.requestAccountDeletion(user.sub, dto);
+    this.clearRefreshCookie(res);
+    return result;
+  }
+
+  @Get('account/recovery/validate')
+  @Throttle({ auth: {} })
+  @ApiOperation({
+    summary: 'Validate an account deletion recovery token without exposing full account details',
+  })
+  async validateRecoveryToken(@Query('token') token: string | undefined) {
+    return this.authService.validateRecoveryToken(token);
+  }
+
+  @Post('account/cancel-deletion')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ auth: {} })
+  @ApiOperation({
+    summary:
+      'Cancel a pending account deletion within the 30-day grace period after fresh identity verification',
+  })
+  async cancelAccountDeletion(
+    @Body() dto: CancelAccountDeletionDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    this.assertAllowedOrigin(req);
+    const result = await this.authService.cancelAccountDeletion(dto);
+    this.clearRefreshCookie(res);
+    return result;
+  }
+
   @Delete('account')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Permanently delete the current user account and all associated projects, API keys, telemetry, errors, alerts, notifications, and feedback',
+      'Deprecated immediate deletion route; returns 400 because all account deletions use the 30-day grace period',
   })
-  async deleteAccount(
-    @CurrentUser() user: AuthenticatedUser,
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-  ) {
+  async deleteAccount(@Req() req: Request) {
     this.assertAllowedOrigin(req);
-    const report = await this.deletionService.deleteAccountPermanently(user.sub);
-    this.clearRefreshCookie(res);
-    return report;
+    void this.deletionService;
+    throw new BadRequestException({
+      code: 'GRACE_PERIOD_REQUIRED',
+      message:
+        'Immediate permanent deletion is disabled. Use POST /api/v1/auth/account/request-deletion to start the 30-day grace period.',
+    });
   }
 
   private setRefreshCookie(res: Response, token: string, expiresAt: Date): void {

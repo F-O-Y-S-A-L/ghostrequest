@@ -9,8 +9,8 @@ import { PublicFooter, PublicHeader } from './layouts/PublicHeader';
 import type { DocSection } from './pages/DocsPage';
 import {
   ApiClientError,
+  accountDeletionApi,
   apiKeysApi,
-  deleteAccountPermanently,
   deleteProjectPermanently,
   projectsApi,
   setAccessToken,
@@ -59,6 +59,11 @@ const RegisterPage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import('./pages/auth/ResetPasswordPage').then((m) => ({
     default: m.ResetPasswordPage,
+  })),
+);
+const AccountRecoveryPage = lazy(() =>
+  import('./pages/auth/AccountRecoveryPage').then((m) => ({
+    default: m.AccountRecoveryPage,
   })),
 );
 const VerifyEmailPage = lazy(() =>
@@ -296,6 +301,10 @@ export default function App() {
         email: auth.user.email,
         role: auth.user.role,
         organization: auth.user.organization,
+        authProviders: auth.user.authProviders,
+        accountStatus: auth.user.accountStatus,
+        deletionRequestedAt: auth.user.deletionRequestedAt,
+        scheduledDeletionAt: auth.user.scheduledDeletionAt,
       }
     : workspace.user;
 
@@ -339,16 +348,29 @@ export default function App() {
     );
   };
 
-  const handleDeleteAccount = async () => {
-    await deleteAccountPermanently();
+  const handleDeleteAccount = async (payload: {
+    confirmation: 'DELETE';
+    password?: string;
+    reauthToken?: string;
+  }) => {
+    const email = auth.user?.email ?? '';
+    const res = await accountDeletionApi.requestDeletion(payload);
     setAccessToken(null);
     auth.clearSession();
     setBackendProjects([]);
     setBackendKeys([]);
     setSelectedBackendProjectId('');
     setProjectStats(null);
-    workspace.notify('Account deleted', 'Your account and all associated data have been erased.');
-    navigate('/auth/register');
+    workspace.notify(
+      'Deletion scheduled',
+      `Your account is scheduled for permanent deletion on ${res.scheduledDeletionAt}.`,
+      'neutral',
+    );
+    const params = new URLSearchParams();
+    if (email) params.set('email', email);
+    params.set('scheduled', res.scheduledDeletionAt);
+    params.set('revoked', String(res.apiKeysRevokedCount));
+    navigate(`/account/pending-deletion?${params.toString()}`);
   };
 
   const handleSignOut = async () => {
@@ -455,6 +477,46 @@ export default function App() {
                 'success',
               );
             }}
+            onNavigate={navigate}
+          />
+        </Suspense>
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+
+  if (route.pattern === '/account/pending-deletion') {
+    const revokedParam = route.query.revoked ? Number(route.query.revoked) : undefined;
+    return (
+      <>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AccountRecoveryPage
+            mode="pending"
+            initialEmail={route.query.email || ''}
+            initialScheduledAt={route.query.scheduled || ''}
+            revokedKeysCount={
+              typeof revokedParam === 'number' && Number.isFinite(revokedParam)
+                ? revokedParam
+                : undefined
+            }
+            onRecovered={(msg) => workspace.notify('Account restored', msg, 'success')}
+            onNavigate={navigate}
+          />
+        </Suspense>
+        <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
+      </>
+    );
+  }
+  if (route.pattern === '/account/recover') {
+    return (
+      <>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AccountRecoveryPage
+            mode="recover"
+            initialEmail={route.query.email || ''}
+            initialScheduledAt={route.query.scheduled || ''}
+            recoveryToken={route.query.token || ''}
+            onRecovered={(msg) => workspace.notify('Account restored', msg, 'success')}
             onNavigate={navigate}
           />
         </Suspense>

@@ -59,6 +59,10 @@ export interface AppConfig {
   retentionCleanupEnabled: boolean;
   retentionCleanupIntervalMs: number;
   retentionBatchSize: number;
+  accountDeletionGraceDays: number;
+  deletionWorkerBatchSize: number;
+  deletionWorkerLockTtlMs: number;
+  cronSecret?: string;
 }
 
 const parsePositiveInt = (
@@ -351,6 +355,21 @@ export function loadAppConfig(): { app: AppConfig } {
         10,
         5000,
       ),
+      accountDeletionGraceDays: parsePositiveInt(
+        process.env.ACCOUNT_DELETION_GRACE_DAYS,
+        30,
+        1,
+        365,
+      ),
+      deletionWorkerBatchSize: parsePositiveInt(
+        process.env.DELETION_WORKER_BATCH_SIZE,
+        25,
+        1,
+        200,
+      ),
+      deletionWorkerLockTtlMs:
+        parsePositiveInt(process.env.DELETION_WORKER_LOCK_TTL_MINUTES, 10, 1, 120) * 60_000,
+      cronSecret: process.env.CRON_SECRET?.trim() || undefined,
     },
   };
 }

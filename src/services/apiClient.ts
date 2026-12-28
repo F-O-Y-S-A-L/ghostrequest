@@ -29,6 +29,9 @@ export interface BackendUser {
   emailVerified?: boolean;
   avatarUrl?: string | null;
   authProviders?: AuthProviderKind[];
+  accountStatus?: 'active' | 'pending_deletion' | 'deleting';
+  deletionRequestedAt?: string | null;
+  scheduledDeletionAt?: string | null;
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -112,6 +115,8 @@ interface ApiErrorEnvelope {
   email?: string;
   retryAfterSeconds?: number;
   attemptsRemaining?: number;
+  scheduledDeletionAt?: string;
+  deletionRequestedAt?: string;
   path: string;
   timestamp: string;
 }
@@ -123,6 +128,8 @@ export class ApiClientError extends Error {
   readonly email?: string;
   readonly retryAfterSeconds?: number;
   readonly attemptsRemaining?: number;
+  readonly scheduledDeletionAt?: string;
+  readonly deletionRequestedAt?: string;
 
   constructor(
     message: string,
@@ -133,6 +140,8 @@ export class ApiClientError extends Error {
       email?: string;
       retryAfterSeconds?: number;
       attemptsRemaining?: number;
+      scheduledDeletionAt?: string;
+      deletionRequestedAt?: string;
     } = {},
   ) {
     super(message);
@@ -143,6 +152,8 @@ export class ApiClientError extends Error {
     this.email = meta.email;
     this.retryAfterSeconds = meta.retryAfterSeconds;
     this.attemptsRemaining = meta.attemptsRemaining;
+    this.scheduledDeletionAt = meta.scheduledDeletionAt;
+    this.deletionRequestedAt = meta.deletionRequestedAt;
   }
 }
 
@@ -163,6 +174,8 @@ async function parseErrorResponse(response: Response): Promise<{
   email?: string;
   retryAfterSeconds?: number;
   attemptsRemaining?: number;
+  scheduledDeletionAt?: string;
+  deletionRequestedAt?: string;
 }> {
   try {
     const body = (await response.json()) as Partial<ApiErrorEnvelope>;
@@ -173,6 +186,10 @@ async function parseErrorResponse(response: Response): Promise<{
         typeof body.retryAfterSeconds === 'number' ? body.retryAfterSeconds : undefined,
       attemptsRemaining:
         typeof body.attemptsRemaining === 'number' ? body.attemptsRemaining : undefined,
+      scheduledDeletionAt:
+        typeof body.scheduledDeletionAt === 'string' ? body.scheduledDeletionAt : undefined,
+      deletionRequestedAt:
+        typeof body.deletionRequestedAt === 'string' ? body.deletionRequestedAt : undefined,
     };
     if (Array.isArray(body.message)) {
       return { message: body.message.join(' '), ...meta };
@@ -380,10 +397,16 @@ export const authApi = {
 
   getOAuthUrl(
     provider: 'google' | 'github',
-    mode?: 'login' | 'register',
+    mode?: 'login' | 'register' | 'reauth_cancel',
   ): Promise<{ url: string }> {
     const query = mode ? `?mode=${encodeURIComponent(mode)}` : '';
     return request<{ url: string }>(`/auth/oauth/${provider}/url${query}`);
+  },
+
+  getOAuthReauthUrl(provider: 'google' | 'github'): Promise<{ url: string }> {
+    return request<{ url: string }>(`/auth/oauth/${provider}/reauth-url`, {
+      method: 'POST',
+    });
   },
 
   refresh: tryRefreshAccessToken,
@@ -1159,6 +1182,80 @@ export function deleteProjectPermanently(projectId: string): Promise<ProjectDele
     { method: 'DELETE' },
   );
 }
+
+export interface AccountDeletionRequestResponse {
+  status: 'pending_deletion';
+  deletionRequestedAt: string;
+  scheduledDeletionAt: string;
+  gracePeriodDays: number;
+  apiKeysRevokedCount: number;
+  emailSent: boolean;
+  message: string;
+}
+
+export type RecoveryTokenValidationResponse =
+  | {
+      valid: true;
+      emailHint: string;
+      authProviders: AuthProviderKind[];
+      deletionRequestedAt: string | null;
+      scheduledDeletionAt: string | null;
+    }
+  | {
+      valid: false;
+      reason: 'invalid' | 'used' | 'expired' | 'not_pending' | 'deadline_passed';
+      scheduledDeletionAt?: string | null;
+    };
+
+export interface CancelAccountDeletionResponse {
+  cancelled: true;
+  alreadyActive: boolean;
+  requiresLogin: true;
+  apiKeysRemainRevoked: true;
+  emailSent: boolean;
+  message: string;
+}
+
+export const accountDeletionApi = {
+  requestDeletion(input: {
+    confirmation: 'DELETE';
+    password?: string;
+    reauthToken?: string;
+  }): Promise<AccountDeletionRequestResponse> {
+    return request<AccountDeletionRequestResponse>('/auth/account/request-deletion', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  getReauthOAuthUrl(provider: 'google' | 'github'): Promise<{ url: string }> {
+    return authApi.getOAuthReauthUrl(provider);
+  },
+
+  validateRecoveryToken(token: string): Promise<RecoveryTokenValidationResponse> {
+    return request<RecoveryTokenValidationResponse>(
+      `/auth/account/recovery/validate?token=${encodeURIComponent(token)}`,
+      {},
+      false,
+    );
+  },
+
+  cancelDeletion(input: {
+    email?: string;
+    password?: string;
+    reauthToken?: string;
+    cancelToken?: string;
+  }): Promise<CancelAccountDeletionResponse> {
+    return request<CancelAccountDeletionResponse>(
+      '/auth/account/cancel-deletion',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      false,
+    );
+  },
+};
 
 export function deleteAccountPermanently(): Promise<AccountDeletionReport> {
   return request<AccountDeletionReport>('/auth/account', { method: 'DELETE' });

@@ -107,6 +107,10 @@ export interface UserProfile {
   email: string;
   role: string;
   organization: string;
+  authProviders?: ('password' | 'google' | 'github')[];
+  accountStatus?: 'active' | 'pending_deletion' | 'deleting';
+  deletionRequestedAt?: string | null;
+  scheduledDeletionAt?: string | null;
 }
 
 export interface WorkspacePreferences {
@@ -137,7 +141,9 @@ export type RoutePath =
   | '/auth/register'
   | '/auth/verify-email'
   | '/auth/forgot-password'
-  | '/auth/reset-password';
+  | '/auth/reset-password'
+  | '/account/pending-deletion'
+  | '/account/recover';
 
 export interface ParsedRoute {
   pattern: RoutePath;

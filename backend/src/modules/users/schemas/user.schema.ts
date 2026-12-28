@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 
 export type OAuthProvider = 'google' | 'github';
+export type AccountStatus = 'active' | 'pending_deletion' | 'deleting';
 export type UserDocument = HydratedDocument<User>;
 
 export interface OAuthAccount {
@@ -39,6 +40,8 @@ const OAuthAccountSchema = SchemaFactory.createForClass(OAuthAccountSubdoc);
       delete ret.refreshTokenHash;
       delete ret.refreshTokenExpiresAt;
       delete ret.tokenVersion;
+      delete ret.deletionLockAcquiredAt;
+      delete ret.lastDeletionError;
       ret.id = String(ret._id);
       delete ret._id;
       return ret;
@@ -92,6 +95,32 @@ export class User {
   @Prop({ type: Date, default: null })
   lastLoginAt!: Date | null;
 
+  @Prop({
+    type: String,
+    enum: ['active', 'pending_deletion', 'deleting'],
+    default: 'active',
+    index: true,
+  })
+  accountStatus!: AccountStatus;
+
+  @Prop({ type: Date, default: null })
+  deletionRequestedAt!: Date | null;
+
+  @Prop({ type: Date, default: null })
+  scheduledDeletionAt!: Date | null;
+
+  @Prop({ type: Date, default: null })
+  deletionReminder7dSentAt!: Date | null;
+
+  @Prop({ type: Date, default: null })
+  deletionReminder24hSentAt!: Date | null;
+
+  @Prop({ type: Date, default: null, select: false })
+  deletionLockAcquiredAt!: Date | null;
+
+  @Prop({ type: String, default: null, select: false, maxlength: 500 })
+  lastDeletionError!: string | null;
+
   createdAt!: Date;
   updatedAt!: Date;
 }
@@ -102,3 +131,4 @@ UserSchema.index(
   { 'oauthAccounts.provider': 1, 'oauthAccounts.providerAccountId': 1 },
   { unique: true, sparse: true },
 );
+UserSchema.index({ accountStatus: 1, scheduledDeletionAt: 1 });

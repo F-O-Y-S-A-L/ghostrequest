@@ -25,6 +25,10 @@ export function LoginPage({
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [pendingDeletion, setPendingDeletion] = useState<{
+    email?: string;
+    scheduledDeletionAt?: string;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -40,11 +44,13 @@ export function LoginPage({
     if (Object.keys(nextErrors).length > 0) {
       setSubmitError(null);
       setUnverifiedEmail(null);
+      setPendingDeletion(null);
       return;
     }
 
     setSubmitError(null);
     setUnverifiedEmail(null);
+    setPendingDeletion(null);
     setIsSubmitting(true);
     try {
       await onLogin(email.trim(), password);
@@ -53,6 +59,11 @@ export function LoginPage({
       if (error instanceof ApiClientError) {
         if (error.code === 'EMAIL_NOT_VERIFIED') {
           setUnverifiedEmail(error.email || email.trim());
+        } else if (error.code === 'ACCOUNT_PENDING_DELETION') {
+          setPendingDeletion({
+            email: error.email || email.trim(),
+            scheduledDeletionAt: error.scheduledDeletionAt,
+          });
         }
         setSubmitError(error.message);
       } else {
@@ -108,8 +119,13 @@ export function LoginPage({
             await onOAuthSuccess();
             onNavigate('/overview');
           }}
-          onError={(msg) => {
+          onError={(msg, meta) => {
             setUnverifiedEmail(null);
+            if (meta?.code === 'ACCOUNT_PENDING_DELETION') {
+              setPendingDeletion({ scheduledDeletionAt: meta.scheduledDeletionAt });
+            } else {
+              setPendingDeletion(null);
+            }
             setSubmitError(msg || null);
           }}
         />
@@ -165,6 +181,23 @@ export function LoginPage({
                   className="font-medium underline underline-offset-2 hover:opacity-85 cursor-pointer"
                 >
                   Enter verification code
+                </button>
+              )}
+              {pendingDeletion && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const params = new URLSearchParams();
+                    if (pendingDeletion.email) params.set('email', pendingDeletion.email);
+                    if (pendingDeletion.scheduledDeletionAt) {
+                      params.set('scheduled', pendingDeletion.scheduledDeletionAt);
+                    }
+                    const qs = params.toString();
+                    onNavigate(`/account/recover${qs ? `?${qs}` : ''}`);
+                  }}
+                  className="font-medium underline underline-offset-2 hover:opacity-85 cursor-pointer"
+                >
+                  Cancel deletion &amp; recover account
                 </button>
               )}
             </div>

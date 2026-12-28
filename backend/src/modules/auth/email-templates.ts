@@ -193,3 +193,210 @@ export function renderPasswordChangedEmail(params: { name: string }): RenderedEm
 
   return { subject, text, html };
 }
+
+function formatUtcTimestamp(date: Date): string {
+  return date.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+}
+
+export function renderAccountDeletionRequestedEmail(params: {
+  name: string;
+  scheduledDeletionAt: Date;
+  recoveryUrl: string;
+  graceDays: number;
+}): RenderedEmail {
+  const safeName = escapeHtml(params.name.trim() || 'there');
+  const deadline = formatUtcTimestamp(params.scheduledDeletionAt);
+  const safeDeadline = escapeHtml(deadline);
+  const safeUrl = escapeHtml(params.recoveryUrl);
+  const subject = `Ghost Request account scheduled for deletion on ${deadline}`;
+
+  const text = [
+    `Hi ${params.name.trim() || 'there'},`,
+    '',
+    'We received a request to delete your Ghost Request account.',
+    '',
+    'What happened immediately:',
+    '- All active sessions and refresh tokens were revoked.',
+    '- All project API keys were permanently revoked and telemetry ingestion stopped.',
+    '',
+    `Your account and all associated data are scheduled for permanent deletion on ${deadline} (${params.graceDays} days from now).`,
+    '',
+    'If you change your mind before that deadline, you can cancel deletion and restore your account here:',
+    params.recoveryUrl,
+    '',
+    'Note: Previously revoked API keys will remain revoked after recovery—you will need to generate new keys.',
+  ].join('\n');
+
+  const html = wrapLayout(
+    subject,
+    `
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;letter-spacing:-0.02em;color:#111113;">
+        Account scheduled for deletion
+      </h1>
+      <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#3f3f46;">
+        Hi ${safeName}, we received a request to delete your Ghost Request account. All active sessions and project API keys have been revoked immediately, and telemetry ingestion has stopped.
+      </p>
+      <div style="margin:0 0 20px;padding:14px 16px;background-color:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:13.5px;color:#991b1b;">
+        <strong>Permanent deletion deadline:</strong> ${safeDeadline}
+      </div>
+      <p style="margin:0 0 20px;font-size:13.5px;line-height:1.6;color:#3f3f46;">
+        Changed your mind? You can cancel deletion and keep your projects and history anytime before the deadline. You will need to generate new API keys after recovery.
+      </p>
+      <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 18px;">
+        <tr>
+          <td style="border-radius:6px;background-color:#2563eb;">
+            <a href="${safeUrl}" style="display:inline-block;padding:11px 22px;font-size:14px;font-weight:500;color:#ffffff;text-decoration:none;border-radius:6px;">
+              Cancel deletion &amp; recover account
+            </a>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:11.5px;line-height:1.5;color:#2563eb;word-break:break-all;">
+        ${safeUrl}
+      </p>
+    `,
+    'If you did not request account deletion, recover your account right away and rotate your credentials.',
+  );
+
+  return { subject, text, html };
+}
+
+export function renderAccountDeletionReminderEmail(params: {
+  name: string;
+  windowLabel: '7 days' | '24 hours';
+  scheduledDeletionAt: Date;
+  recoveryUrl: string;
+}): RenderedEmail {
+  const safeName = escapeHtml(params.name.trim() || 'there');
+  const deadline = formatUtcTimestamp(params.scheduledDeletionAt);
+  const safeDeadline = escapeHtml(deadline);
+  const safeUrl = escapeHtml(params.recoveryUrl);
+  const subject = `Reminder: Ghost Request account deletion in approximately ${params.windowLabel}`;
+
+  const text = [
+    `Hi ${params.name.trim() || 'there'},`,
+    '',
+    `This is a reminder that your Ghost Request account is scheduled for permanent deletion in approximately ${params.windowLabel} (${deadline}).`,
+    '',
+    'Once deleted, your account, projects, traces, spans, error groups, alerts, notifications, and feedback will be permanently erased and cannot be recovered.',
+    '',
+    'To cancel deletion and restore your account, visit:',
+    params.recoveryUrl,
+    '',
+    'Note: Previously revoked API keys will remain revoked even after recovery.',
+  ].join('\n');
+
+  const html = wrapLayout(
+    subject,
+    `
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;letter-spacing:-0.02em;color:#111113;">
+        Deletion reminder: ${escapeHtml(params.windowLabel)} remaining
+      </h1>
+      <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#3f3f46;">
+        Hi ${safeName}, your Ghost Request account is scheduled for permanent deletion in approximately <strong>${escapeHtml(params.windowLabel)}</strong>.
+      </p>
+      <div style="margin:0 0 20px;padding:14px 16px;background-color:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:13.5px;color:#92400e;">
+        <strong>Scheduled permanent deletion:</strong> ${safeDeadline}
+      </div>
+      <p style="margin:0 0 20px;font-size:13.5px;line-height:1.6;color:#3f3f46;">
+        After this deadline, all projects, traces, error groups, alerts, notifications, and feedback will be permanently removed. To keep your data, cancel deletion now.
+      </p>
+      <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 18px;">
+        <tr>
+          <td style="border-radius:6px;background-color:#2563eb;">
+            <a href="${safeUrl}" style="display:inline-block;padding:11px 22px;font-size:14px;font-weight:500;color:#ffffff;text-decoration:none;border-radius:6px;">
+              Cancel deletion
+            </a>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:11.5px;line-height:1.5;color:#2563eb;word-break:break-all;">
+        ${safeUrl}
+      </p>
+    `,
+    'No action is needed if you still want your account permanently deleted.',
+  );
+
+  return { subject, text, html };
+}
+
+export function renderAccountDeletionCancelledEmail(params: {
+  name: string;
+  loginUrl: string;
+}): RenderedEmail {
+  const safeName = escapeHtml(params.name.trim() || 'there');
+  const safeUrl = escapeHtml(params.loginUrl);
+  const subject = 'Your Ghost Request account deletion has been cancelled';
+
+  const text = [
+    `Hi ${params.name.trim() || 'there'},`,
+    '',
+    'Your pending account deletion request has been cancelled and your Ghost Request account is active again.',
+    '',
+    'Your existing projects and historical telemetry have been preserved.',
+    'Important: Previously revoked API keys remain revoked. Please sign in and generate new API keys to resume telemetry ingestion.',
+    '',
+    `Sign in here: ${params.loginUrl}`,
+  ].join('\n');
+
+  const html = wrapLayout(
+    subject,
+    `
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;letter-spacing:-0.02em;color:#111113;">
+        Account restored
+      </h1>
+      <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#3f3f46;">
+        Hi ${safeName}, your account deletion request has been cancelled. Your Ghost Request account, projects, and historical data are preserved.
+      </p>
+      <div style="margin:0 0 20px;padding:14px 16px;background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:13px;color:#166534;">
+        For security, previously revoked API keys remain revoked. After signing in, generate new keys in <strong>API Keys &amp; SDK</strong> to resume ingestion.
+      </div>
+      <table role="presentation" cellspacing="0" cellpadding="0">
+        <tr>
+          <td style="border-radius:6px;background-color:#2563eb;">
+            <a href="${safeUrl}" style="display:inline-block;padding:11px 22px;font-size:14px;font-weight:500;color:#ffffff;text-decoration:none;border-radius:6px;">
+              Sign in to Ghost Request
+            </a>
+          </td>
+        </tr>
+      </table>
+    `,
+    'If you did not cancel deletion, sign in and change your password immediately.',
+  );
+
+  return { subject, text, html };
+}
+
+export function renderAccountPermanentlyDeletedEmail(params: {
+  name: string;
+}): RenderedEmail {
+  const safeName = escapeHtml(params.name.trim() || 'there');
+  const subject = 'Your Ghost Request account has been permanently deleted';
+
+  const text = [
+    `Hi ${params.name.trim() || 'there'},`,
+    '',
+    'Your Ghost Request account and all associated projects, API keys, traces, spans, error groups, alerts, notifications, and feedback have been permanently deleted following the 30-day grace period.',
+    '',
+    'Thank you for trying Ghost Request.',
+  ].join('\n');
+
+  const html = wrapLayout(
+    subject,
+    `
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;letter-spacing:-0.02em;color:#111113;">
+        Account permanently deleted
+      </h1>
+      <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#3f3f46;">
+        Hi ${safeName}, following the end of the 30-day grace period, your Ghost Request account and all associated data have been permanently removed.
+      </p>
+      <p style="margin:0;font-size:13px;line-height:1.5;color:#52525b;">
+        This action is final and your data cannot be recovered.
+      </p>
+    `,
+    'You are receiving this final confirmation regarding your deleted Ghost Request account.',
+  );
+
+  return { subject, text, html };
+}
+

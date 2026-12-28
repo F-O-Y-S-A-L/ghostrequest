@@ -1,12 +1,14 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'crypto';
-import { Model, Types } from 'mongoose';
+import { type Connection, Model, Types } from 'mongoose';
 import { ProjectsService } from '../projects/projects.service.js';
 import type { CreateApiKeyDto } from './dto/create-api-key.dto.js';
 import { ApiKey, ApiKeyDocument, ApiKeyStatus } from './schemas/api-key.schema.js';
@@ -50,7 +52,22 @@ export class ApiKeysService {
     @InjectModel(ApiKey.name)
     private readonly apiKeyModel: Model<ApiKeyDocument>,
     private readonly projectsService: ProjectsService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
+
+  private async isOwnerActive(ownerId: string): Promise<boolean> {
+    if (!this.connection?.db || !Types.ObjectId.isValid(ownerId)) {
+      return true;
+    }
+    const owner = await this.connection.db
+      .collection<{ accountStatus?: string }>('users')
+      .findOne(
+        { _id: new Types.ObjectId(ownerId) },
+        { projection: { accountStatus: 1 } },
+      );
+    if (!owner) return false;
+    return (owner.accountStatus ?? 'active') === 'active';
+  }
 
   toMaskedView(doc: ApiKeyDocument): MaskedApiKeyView {
     return {
@@ -73,6 +90,11 @@ export class ApiKeysService {
     projectId: string,
     dto: CreateApiKeyDto,
   ): Promise<CreatedApiKeyView> {
+    if (!(await this.isOwnerActive(ownerId))) {
+      throw new ForbiddenException(
+        'Cannot generate API keys while the account is scheduled for deletion.',
+      );
+    }
     const project = await this.projectsService.assertOwnedProject(ownerId, projectId);
     if (project.status === 'archived') {
       throw new BadRequestException(
@@ -192,6 +214,10 @@ export class ApiKeysService {
       const ownerId = candidate.ownerId.toString();
       const projectId = candidate.projectId.toString();
 
+      if (!(await this.isOwnerActive(ownerId))) {
+        return { valid: false, reason: 'project_unavailable' };
+      }
+
       try {
         const project = await this.projectsService.assertOwnedProject(ownerId, projectId);
         if (project.status !== 'active') {
@@ -220,5 +246,17 @@ export class ApiKeysService {
         { $set: { lastUsedAt: new Date() } },
       )
       .exec();
+  }
+
+  async revokeAllForOwner(ownerId: string, now = new Date()): Promise<number> {
+    if (!Types.ObjectId.isValid(ownerId)) return 0;
+    const ownerObjId = new Types.ObjectId(ownerId);
+    const result = await this.apiKeyModel
+      .updateMany(
+        { ownerId: ownerObjId, status: 'active' },
+        { $set: { status: 'revoked', revokedAt: now } },
+      )
+      .exec();
+    return result.modifiedCount ?? 0;
   }
 }

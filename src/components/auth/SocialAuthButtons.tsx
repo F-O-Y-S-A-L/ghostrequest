@@ -10,10 +10,13 @@ import {
 } from '../../utils/oauthPopup';
 
 interface SocialAuthButtonsProps {
-  mode: 'login' | 'register';
+  mode: 'login' | 'register' | 'reauth_delete' | 'reauth_cancel';
   disabled?: boolean;
-  onSuccess: () => Promise<void>;
-  onError: (message: string) => void;
+  providers?: ('google' | 'github')[];
+  hideDivider?: boolean;
+  onSuccess?: () => Promise<void>;
+  onReauthSuccess?: (reauthToken: string, provider: 'google' | 'github') => void | Promise<void>;
+  onError: (message: string, meta?: { code?: string; scheduledDeletionAt?: string }) => void;
 }
 
 type Provider = 'google' | 'github';
@@ -52,7 +55,10 @@ function GitHubIcon() {
 export function SocialAuthButtons({
   mode,
   disabled = false,
+  providers,
+  hideDivider = false,
   onSuccess,
+  onReauthSuccess,
   onError,
 }: SocialAuthButtonsProps) {
   const [activeProvider, setActiveProvider] = useState<Provider | null>(null);
@@ -63,9 +69,15 @@ export function SocialAuthButtons({
   const settledRef = useRef(true);
   const mountedRef = useRef(true);
   const onSuccessRef = useRef(onSuccess);
+  const onReauthSuccessRef = useRef(onReauthSuccess);
   const onErrorRef = useRef(onError);
   onSuccessRef.current = onSuccess;
+  onReauthSuccessRef.current = onReauthSuccess;
   onErrorRef.current = onError;
+
+  const isReauth = mode === 'reauth_delete' || mode === 'reauth_cancel';
+  const visibleProviders: Provider[] =
+    providers && providers.length > 0 ? providers : ['google', 'github'];
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -103,6 +115,13 @@ export function SocialAuthButtons({
       if (settledRef.current || attemptId !== attemptIdRef.current) return;
       settledRef.current = true;
       resetPopupState(false);
+
+      if (!onSuccessRef.current) {
+        if (mountedRef.current && attemptId === attemptIdRef.current) {
+          setActiveProvider(null);
+        }
+        return;
+      }
 
       void onSuccessRef
         .current()
@@ -146,14 +165,42 @@ export function SocialAuthButtons({
       const currentAttempt = attemptIdRef.current;
       if (settledRef.current) return;
 
-      if (message.type === 'OAUTH_AUTH_SUCCESS') {
-        finalizeSuccess(currentAttempt, false);
-      } else if (message.type === 'OAUTH_AUTH_ERROR') {
+      if (message.type === 'OAUTH_REAUTH_SUCCESS' && isReauth) {
+        settledRef.current = true;
+        resetPopupState(false);
+        Promise.resolve(onReauthSuccessRef.current?.(message.reauthToken, message.provider))
+          .catch((err) => {
+            if (mountedRef.current && currentAttempt === attemptIdRef.current) {
+              onErrorRef.current(
+                err instanceof Error ? err.message : 'Unable to complete re-authentication.',
+              );
+            }
+          })
+          .finally(() => {
+            if (mountedRef.current && currentAttempt === attemptIdRef.current) {
+              setActiveProvider(null);
+            }
+          });
+      } else if (message.type === 'OAUTH_REAUTH_ERROR' && isReauth) {
         settledRef.current = true;
         resetPopupState(true);
         if (mountedRef.current) {
           setActiveProvider(null);
-          onErrorRef.current(message.error || 'OAuth authentication failed.');
+          onErrorRef.current(message.error || 'OAuth re-authentication failed.', {
+            code: message.code,
+          });
+        }
+      } else if (message.type === 'OAUTH_AUTH_SUCCESS' && !isReauth) {
+        finalizeSuccess(currentAttempt, false);
+      } else if (message.type === 'OAUTH_AUTH_ERROR' && !isReauth) {
+        settledRef.current = true;
+        resetPopupState(true);
+        if (mountedRef.current) {
+          setActiveProvider(null);
+          onErrorRef.current(message.error || 'OAuth authentication failed.', {
+            code: message.code,
+            scheduledDeletionAt: message.scheduledDeletionAt,
+          });
         }
       }
     };
@@ -164,7 +211,7 @@ export function SocialAuthButtons({
       window.removeEventListener('message', handleMessage);
       resetPopupState(true);
     };
-  }, [finalizeSuccess, resetPopupState]);
+  }, [finalizeSuccess, isReauth, resetPopupState]);
 
   const startOAuth = async (provider: Provider) => {
     onError('');
@@ -195,7 +242,10 @@ export function SocialAuthButtons({
     setActiveProvider(provider);
 
     try {
-      const { url } = await authApi.getOAuthUrl(provider, mode);
+      const { url } =
+        mode === 'reauth_delete'
+          ? await authApi.getOAuthReauthUrl(provider)
+          : await authApi.getOAuthUrl(provider, mode);
 
       if (!mountedRef.current || attemptId !== attemptIdRef.current || settledRef.current) {
         closePopupSafely(popup);
@@ -218,6 +268,14 @@ export function SocialAuthButtons({
           return;
         }
         if (!isPopupClosed(popup)) return;
+        if (isReauth) {
+          settledRef.current = true;
+          resetPopupState(false);
+          if (mountedRef.current) {
+            setActiveProvider(null);
+          }
+          return;
+        }
         // If a provider COOP header severed window.opener, attempt one silent session recovery via refresh cookie.
         finalizeSuccess(attemptId, true);
       }, 500);
@@ -233,52 +291,59 @@ export function SocialAuthButtons({
         onError(
           err instanceof ApiClientError
             ? err.message
-            : `Unable to start ${provider === 'google' ? 'Google' : 'GitHub'} sign-in.`,
+            : `Unable to start ${provider === 'google' ? 'Google' : 'GitHub'} authentication.`,
         );
       }
     }
   };
 
-  const verb = mode === 'login' ? 'Continue' : 'Sign up';
+  const verb =
+    mode === 'register' ? 'Sign up' : isReauth ? 'Verify' : 'Continue';
   const busy = disabled || activeProvider !== null;
 
   return (
     <div className="space-y-4">
       <div className="space-y-2.5">
-        <button
-          type="button"
-          onClick={() => void startOAuth('google')}
-          disabled={busy}
-          className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
-        >
-          {activeProvider === 'google' ? (
-            <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
-          ) : (
-            <GoogleIcon />
-          )}
-          <span>{activeProvider === 'google' ? 'Connecting…' : `${verb} with Google`}</span>
-        </button>
+        {visibleProviders.includes('google') && (
+          <button
+            type="button"
+            onClick={() => void startOAuth('google')}
+            disabled={busy}
+            className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+          >
+            {activeProvider === 'google' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
+            ) : (
+              <GoogleIcon />
+            )}
+            <span>{activeProvider === 'google' ? 'Connecting…' : `${verb} with Google`}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => void startOAuth('github')}
-          disabled={busy}
-          className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
-        >
-          {activeProvider === 'github' ? (
-            <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
-          ) : (
-            <GitHubIcon />
-          )}
-          <span>{activeProvider === 'github' ? 'Connecting…' : `${verb} with GitHub`}</span>
-        </button>
+        {visibleProviders.includes('github') && (
+          <button
+            type="button"
+            onClick={() => void startOAuth('github')}
+            disabled={busy}
+            className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-md border border-line bg-surface px-3.5 text-[13.5px] font-medium text-ink hover:bg-surface-hover hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+          >
+            {activeProvider === 'github' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
+            ) : (
+              <GitHubIcon />
+            )}
+            <span>{activeProvider === 'github' ? 'Connecting…' : `${verb} with GitHub`}</span>
+          </button>
+        )}
       </div>
 
-      <div className="relative flex items-center" aria-hidden="true">
-        <div className="flex-1 border-t border-line" />
-        <span className="px-3 text-[12px] text-ink-muted">or continue with email</span>
-        <div className="flex-1 border-t border-line" />
-      </div>
+      {!hideDivider && !isReauth && (
+        <div className="relative flex items-center" aria-hidden="true">
+          <div className="flex-1 border-t border-line" />
+          <span className="px-3 text-[12px] text-ink-muted">or continue with email</span>
+          <div className="flex-1 border-t border-line" />
+        </div>
+      )}
     </div>
   );
 }

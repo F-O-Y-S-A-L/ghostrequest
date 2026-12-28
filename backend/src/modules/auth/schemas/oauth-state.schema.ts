@@ -1,7 +1,8 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument } from 'mongoose';
+import { HydratedDocument, Types } from 'mongoose';
 import type { OAuthProvider } from '../../users/schemas/user.schema.js';
 
+export type OAuthStateIntent = 'login' | 'register' | 'reauth_delete' | 'reauth_cancel';
 export type OAuthStateDocument = HydratedDocument<OAuthState>;
 
 @Schema({
@@ -15,8 +16,15 @@ export class OAuthState {
   @Prop({ type: String, required: true, enum: ['google', 'github'] })
   provider!: OAuthProvider;
 
-  @Prop({ type: String, enum: ['login', 'register'], default: 'login' })
-  intent!: 'login' | 'register';
+  @Prop({
+    type: String,
+    enum: ['login', 'register', 'reauth_delete', 'reauth_cancel'],
+    default: 'login',
+  })
+  intent!: OAuthStateIntent;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', default: null, index: true })
+  targetUserId!: Types.ObjectId | null;
 
   @Prop({ required: true, type: String })
   nonceHash!: string;

@@ -5,6 +5,8 @@ import { OAuthAccount, OAuthProvider, User, UserDocument } from './schemas/user.
 
 export type AuthProviderKind = 'password' | OAuthProvider;
 
+export type AccountStatus = 'active' | 'pending_deletion' | 'deleting';
+
 export interface SafeUserView {
   id: string;
   name: string;
@@ -14,6 +16,9 @@ export interface SafeUserView {
   emailVerified: boolean;
   avatarUrl: string | null;
   authProviders: AuthProviderKind[];
+  accountStatus: AccountStatus;
+  deletionRequestedAt: string | null;
+  scheduledDeletionAt: string | null;
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -49,6 +54,13 @@ export class UsersService {
       emailVerified: Boolean(user.emailVerified),
       avatarUrl: user.avatarUrl ?? null,
       authProviders,
+      accountStatus: user.accountStatus ?? 'active',
+      deletionRequestedAt: user.deletionRequestedAt
+        ? user.deletionRequestedAt.toISOString()
+        : null,
+      scheduledDeletionAt: user.scheduledDeletionAt
+        ? user.scheduledDeletionAt.toISOString()
+        : null,
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
       createdAt: user.createdAt ? user.createdAt.toISOString() : fallbackTimestamp,
       updatedAt: user.updatedAt ? user.updatedAt.toISOString() : fallbackTimestamp,
@@ -246,5 +258,68 @@ export class UsersService {
       update.lastLoginAt = new Date();
     }
     await this.userModel.updateOne({ _id: new Types.ObjectId(userId) }, { $set: update }).exec();
+  }
+
+  async scheduleAccountDeletion(
+    userId: string,
+    requestedAt: Date,
+    scheduledDeletionAt: Date,
+  ): Promise<UserDocument | null> {
+    if (!Types.ObjectId.isValid(userId)) return null;
+    // Atomic predicate guarantees duplicate deletion requests cannot overwrite the deadline.
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(userId),
+          $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
+        },
+        {
+          $set: {
+            accountStatus: 'pending_deletion',
+            deletionRequestedAt: requestedAt,
+            scheduledDeletionAt,
+            deletionReminder7dSentAt: null,
+            deletionReminder24hSentAt: null,
+            deletionLockAcquiredAt: null,
+            lastDeletionError: null,
+            refreshTokenHash: null,
+            refreshTokenExpiresAt: null,
+          },
+          $inc: { tokenVersion: 1 },
+        },
+        { new: true },
+      )
+      .select('+passwordHash +tokenVersion')
+      .exec();
+  }
+
+  async cancelAccountDeletion(userId: string, now = new Date()): Promise<UserDocument | null> {
+    if (!Types.ObjectId.isValid(userId)) return null;
+    // Atomic guard ensures cancellation cannot race past the deadline or a running deletion worker.
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(userId),
+          accountStatus: 'pending_deletion',
+          scheduledDeletionAt: { $gt: now },
+        },
+        {
+          $set: {
+            accountStatus: 'active',
+            deletionRequestedAt: null,
+            scheduledDeletionAt: null,
+            deletionReminder7dSentAt: null,
+            deletionReminder24hSentAt: null,
+            deletionLockAcquiredAt: null,
+            lastDeletionError: null,
+            refreshTokenHash: null,
+            refreshTokenExpiresAt: null,
+          },
+          $inc: { tokenVersion: 1 },
+        },
+        { new: true },
+      )
+      .select('+passwordHash +tokenVersion')
+      .exec();
   }
 }

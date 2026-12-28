@@ -152,6 +152,90 @@ describe('oauthPopup helpers', () => {
         ),
       ).toBeNull();
     });
+
+    it('accepts OAUTH_REAUTH_SUCCESS and OAUTH_REAUTH_ERROR and rejects incomplete reauth payloads', () => {
+      expect(
+        parseOAuthCallbackMessage(
+          {
+            origin: 'https://ghostrequest-backend.vercel.app',
+            source: popupRef,
+            data: {
+              type: 'OAUTH_REAUTH_SUCCESS',
+              provider: 'google',
+              reauthToken: 'reauth_tok_abc',
+              intent: 'reauth_delete',
+            },
+          },
+          popupRef,
+          allowed,
+        ),
+      ).toEqual({
+        type: 'OAUTH_REAUTH_SUCCESS',
+        provider: 'google',
+        reauthToken: 'reauth_tok_abc',
+        intent: 'reauth_delete',
+      });
+
+      expect(
+        parseOAuthCallbackMessage(
+          {
+            origin: 'https://ghostrequest-backend.vercel.app',
+            source: popupRef,
+            data: {
+              type: 'OAUTH_REAUTH_ERROR',
+              provider: 'github',
+              error: 'Account mismatch',
+              code: 'OAUTH_REAUTH_MISMATCH',
+            },
+          },
+          popupRef,
+          allowed,
+        ),
+      ).toEqual({
+        type: 'OAUTH_REAUTH_ERROR',
+        provider: 'github',
+        error: 'Account mismatch',
+        code: 'OAUTH_REAUTH_MISMATCH',
+      });
+
+      expect(
+        parseOAuthCallbackMessage(
+          {
+            origin: 'https://ghostrequest-backend.vercel.app',
+            source: popupRef,
+            data: {
+              type: 'OAUTH_REAUTH_SUCCESS',
+              provider: 'google',
+              reauthToken: '',
+            },
+          },
+          popupRef,
+          allowed,
+        ),
+      ).toBeNull();
+
+      expect(
+        parseOAuthCallbackMessage(
+          {
+            origin: 'https://ghostrequest-backend.vercel.app',
+            source: popupRef,
+            data: {
+              type: 'OAUTH_AUTH_ERROR',
+              error: 'Scheduled for deletion',
+              code: 'ACCOUNT_PENDING_DELETION',
+              scheduledDeletionAt: '2026-07-01T00:00:00.000Z',
+            },
+          },
+          popupRef,
+          allowed,
+        ),
+      ).toEqual({
+        type: 'OAUTH_AUTH_ERROR',
+        error: 'Scheduled for deletion',
+        code: 'ACCOUNT_PENDING_DELETION',
+        scheduledDeletionAt: '2026-07-01T00:00:00.000Z',
+      });
+    });
   });
 
   describe('popup window helpers', () => {
