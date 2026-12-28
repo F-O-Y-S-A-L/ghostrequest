@@ -20,6 +20,7 @@ export interface AppConfig {
   cookieSameSite: "strict" | "lax" | "none";
   cookieDomain?: string;
   throttleTtlMs: number;
+  oauthCallbackUrl?: string;
   throttleLimit: number;
   authThrottleTtlMs: number;
   authThrottleLimit: number;
@@ -130,6 +131,32 @@ const parseOrigins = (raw: string | undefined, isProd: boolean): string[] => {
   });
 
   return [...new Set(normalizedOrigins)];
+};
+
+const parseOptionalHttpUrl = (raw: string | undefined): string | undefined => {
+  if (!raw?.trim()) return undefined;
+
+  let url: URL;
+
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error("OAUTH_CALLBACK_URL must be a valid absolute URL.");
+  }
+
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "OAUTH_CALLBACK_URL must use HTTP/HTTPS without credentials, query, or hash.",
+    );
+  }
+
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 };
 
 const parseSameSite = (raw: string | undefined): "strict" | "lax" | "none" => {
@@ -308,6 +335,7 @@ export function loadAppConfig(): { app: AppConfig } {
         /\/+$/,
         "",
       ),
+      oauthCallbackUrl: parseOptionalHttpUrl(process.env.OAUTH_CALLBACK_URL),
       googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
       googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
       githubClientId: process.env.GITHUB_CLIENT_ID?.trim() || undefined,
