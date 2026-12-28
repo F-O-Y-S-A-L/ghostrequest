@@ -15,6 +15,9 @@ export class OAuthState {
   @Prop({ type: String, required: true, enum: ['google', 'github'] })
   provider!: OAuthProvider;
 
+  @Prop({ type: String, enum: ['login', 'register'], default: 'login' })
+  intent!: 'login' | 'register';
+
   @Prop({ required: true, type: String })
   nonceHash!: string;
 

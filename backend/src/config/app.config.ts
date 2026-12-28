@@ -8,7 +8,7 @@ export interface AppConfig {
   port: number;
   trustProxy: boolean | number;
   mongodbUri: string;
-  mongodbDbName: string;
+  mongodbDbName?: string;
   mongodbMaxPoolSize: number;
   mongodbMinPoolSize: number;
   corsOrigins: string[];
@@ -43,7 +43,6 @@ export interface AppConfig {
   smtpFrom: string;
   emailMaxRetries: number;
   appUrl: string;
-  oauthCallbackUrl: string;
   googleClientId?: string;
   googleClientSecret?: string;
   githubClientId?: string;
@@ -82,26 +81,55 @@ const parseTrustProxy = (raw: string | undefined): boolean | number => {
 };
 
 const parseOrigins = (raw: string | undefined, isProd: boolean): string[] => {
-  if (!raw || !raw.trim()) {
+  if (!raw?.trim()) {
     if (isProd) {
       throw new Error(
         "CORS_ORIGINS must be explicitly configured (comma-separated allowlist) in production.",
       );
     }
+
     return ["http://localhost:3000", "http://127.0.0.1:3000"];
   }
+
   const origins = raw
     .split(",")
     .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0);
+    .filter(Boolean);
 
-  if (isProd && origins.includes("*")) {
-    throw new Error(
-      'Wildcard "*" is not permitted in CORS_ORIGINS in production.',
-    );
+  if (origins.includes("*")) {
+    if (isProd) {
+      throw new Error(
+        'Wildcard "*" is not permitted in CORS_ORIGINS in production.',
+      );
+    }
+
+    return [];
   }
 
-  return origins.filter((origin) => origin !== "*");
+  const normalizedOrigins = origins.map((origin) => {
+    let url: URL;
+
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new Error(`Invalid CORS origin: ${origin}`);
+    }
+
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error(`Invalid CORS origin: ${origin}`);
+    }
+
+    return url.origin;
+  });
+
+  return [...new Set(normalizedOrigins)];
 };
 
 const parseSameSite = (raw: string | undefined): "strict" | "lax" | "none" => {
@@ -114,6 +142,16 @@ const parseSameSite = (raw: string | undefined): "strict" | "lax" | "none" => {
     return normalized;
   }
   return "lax";
+};
+
+const hasExplicitMongoDbName = (uri: string): boolean => {
+  const withoutQuery = uri.split("?")[0] ?? "";
+  const schemeIdx = withoutQuery.indexOf("://");
+  if (schemeIdx === -1) return false;
+  const afterScheme = withoutQuery.slice(schemeIdx + 3);
+  const slashIdx = afterScheme.indexOf("/");
+  if (slashIdx === -1) return false;
+  return afterScheme.slice(slashIdx + 1).trim().length > 0;
 };
 
 export function loadAppConfig(): { app: AppConfig } {
@@ -161,7 +199,9 @@ export function loadAppConfig(): { app: AppConfig } {
       port: parsePositiveInt(process.env.PORT, 4000, 1, 65535),
       trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
       mongodbUri,
-      mongodbDbName: process.env.MONGODB_DB_NAME?.trim() || "ghost-request",
+      mongodbDbName:
+        process.env.MONGODB_DB_NAME?.trim() ||
+        (hasExplicitMongoDbName(mongodbUri) ? undefined : "ghost-request"),
       mongodbMaxPoolSize: parsePositiveInt(
         process.env.MONGODB_MAX_POOL_SIZE,
         20,
@@ -268,10 +308,6 @@ export function loadAppConfig(): { app: AppConfig } {
         /\/+$/,
         "",
       ),
-      oauthCallbackUrl: (
-        process.env.OAUTH_CALLBACK_URL?.trim() ||
-        "http://localhost:4000/auth/callback"
-      ).replace(/\/+$/, ""),
       googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
       googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
       githubClientId: process.env.GITHUB_CLIENT_ID?.trim() || undefined,

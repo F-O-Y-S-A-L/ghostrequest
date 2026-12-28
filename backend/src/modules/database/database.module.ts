@@ -11,7 +11,7 @@ import type { AppConfig } from '../../config/app.config.js';
         const appConfig = configService.getOrThrow<AppConfig>('app');
         return {
           uri: appConfig.mongodbUri,
-          dbName: appConfig.mongodbDbName,
+          ...(appConfig.mongodbDbName ? { dbName: appConfig.mongodbDbName } : {}),
           autoIndex: appConfig.nodeEnv !== 'production',
           maxPoolSize: appConfig.mongodbMaxPoolSize,
           minPoolSize: appConfig.mongodbMinPoolSize,

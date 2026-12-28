@@ -38,6 +38,8 @@ export class UsersService {
       }
     }
 
+    const fallbackTimestamp = new Date(0).toISOString();
+
     return {
       id: user._id.toString(),
       name: user.name,
@@ -48,8 +50,8 @@ export class UsersService {
       avatarUrl: user.avatarUrl ?? null,
       authProviders,
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
-      createdAt: user.createdAt.toISOString(),
-      updatedAt: user.updatedAt.toISOString(),
+      createdAt: user.createdAt ? user.createdAt.toISOString() : fallbackTimestamp,
+      updatedAt: user.updatedAt ? user.updatedAt.toISOString() : fallbackTimestamp,
     };
   }
 
@@ -178,6 +180,14 @@ export class UsersService {
     if (options.clearUnverifiedPassword) {
       update.$inc = { tokenVersion: 1 };
     }
+
+    // Normalize legacy documents where oauthAccounts was explicitly saved as null.
+    await this.userModel
+      .updateOne(
+        { _id: new Types.ObjectId(userId), oauthAccounts: null },
+        { $set: { oauthAccounts: [] } },
+      )
+      .exec();
 
     return this.userModel
       .findOneAndUpdate(

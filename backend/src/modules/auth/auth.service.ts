@@ -517,6 +517,9 @@ export class AuthService {
   async authenticateOAuthProfile(profile: OAuthProfileInput): Promise<AuthTokenResult> {
     const normalizedEmail = profile.email.toLowerCase().trim();
     if (!normalizedEmail || !profile.providerAccountId) {
+      this.logger.warn(
+        `OAuth authentication rejected: incomplete profile (provider=${profile.provider} hasEmail=${Boolean(normalizedEmail)} hasAccountId=${Boolean(profile.providerAccountId)})`,
+      );
       throw new UnauthorizedException('OAuth provider returned incomplete account details.');
     }
 
@@ -526,9 +529,16 @@ export class AuthService {
       profile.providerAccountId,
     );
 
-    if (!user) {
+    if (user) {
+      this.logger.debug(
+        `OAuth sign-in matched existing linked account: provider=${profile.provider} userId=${user._id.toString()}`,
+      );
+    } else {
       // Never auto-link accounts using an unverified provider email.
       if (!profile.emailVerified) {
+        this.logger.warn(
+          `OAuth authentication rejected: unverified email (provider=${profile.provider})`,
+        );
         throw new UnauthorizedException(
           `Your ${profile.provider} email address must be verified before signing in.`,
         );
@@ -549,6 +559,9 @@ export class AuthService {
           (acc) => acc.provider === profile.provider,
         );
         if (alreadyLinkedSameProvider) {
+          this.logger.warn(
+            `OAuth linking rejected: email already linked to different ${profile.provider} account (userId=${existingByEmail._id.toString()})`,
+          );
           throw new ConflictException(
             `This email is already linked to a different ${profile.provider} account.`,
           );
@@ -565,6 +578,9 @@ export class AuthService {
           },
         );
         if (!linked) {
+          this.logger.warn(
+            `OAuth linking failed: atomic update returned null (provider=${profile.provider} userId=${existingByEmail._id.toString()})`,
+          );
           throw new ConflictException('Unable to link OAuth account safely.');
         }
 
@@ -576,18 +592,36 @@ export class AuthService {
             )
             .exec();
         }
+        this.logger.log(
+          `OAuth account linked to existing user: provider=${profile.provider} userId=${linked._id.toString()} wasUnverified=${wasUnverified}`,
+        );
         user = linked;
       } else {
         // 3. Create a brand-new verified OAuth user in MongoDB.
-        user = await this.usersService.create({
-          name: profile.name.trim() || normalizedEmail.split('@')[0],
-          email: normalizedEmail,
-          organization: 'Personal Workspace',
-          passwordHash: null,
-          emailVerified: true,
-          avatarUrl: profile.avatarUrl ?? null,
-          oauthAccount,
-        });
+        try {
+          user = await this.usersService.create({
+            name: profile.name.trim() || normalizedEmail.split('@')[0],
+            email: normalizedEmail,
+            organization: 'Personal Workspace',
+            passwordHash: null,
+            emailVerified: true,
+            avatarUrl: profile.avatarUrl ?? null,
+            oauthAccount,
+          });
+          this.logger.log(
+            `OAuth user created in MongoDB: provider=${profile.provider} userId=${user._id.toString()}`,
+          );
+        } catch (err) {
+          const errorObj = err as { name?: string; code?: number | string; message?: string };
+          const codeTag =
+            typeof errorObj?.code === 'number' || typeof errorObj?.code === 'string'
+              ? ` code=${String(errorObj.code)}`
+              : '';
+          this.logger.error(
+            `OAuth user creation failed in MongoDB: provider=${profile.provider} errorName=${errorObj?.name || 'Error'}${codeTag} message=${errorObj?.message || 'unknown'}`,
+          );
+          throw err;
+        }
       }
     }
 

@@ -119,4 +119,69 @@ describe('OAuthService', () => {
       ServiceUnavailableException,
     );
   });
+
+  it('rejects consumeState when the nonce cookie is missing', async () => {
+    const service = await createService();
+    const { url } = await service.createAuthorizationUrl('google');
+    const state = new URL(url).searchParams.get('state')!;
+
+    expect(await service.consumeState(state, undefined)).toBeNull();
+    // State entry was not deleted because the request failed before DB lookup.
+    expect(stateStore).toHaveLength(1);
+  });
+
+  it('parses Google email_verified strictly and sanitizes invalid/oversized avatar URLs', async () => {
+    const originalFetch = global.fetch;
+    const mockFetch = jest.fn<typeof fetch>();
+    global.fetch = mockFetch;
+
+    try {
+      const service = await createService();
+
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'tok-1' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              sub: 'google-sub-1',
+              email: 'User@Example.COM',
+              email_verified: 'false',
+              name: 'Test User',
+              picture: `https://lh3.googleusercontent.com/${'a'.repeat(2100)}`,
+            }),
+            { status: 200 },
+          ),
+        );
+
+      const unverified = await service.exchangeCodeForProfile('google', 'code-1', 'verifier-1');
+      expect(unverified.email).toBe('user@example.com');
+      expect(unverified.emailVerified).toBe(false);
+      expect(unverified.avatarUrl).toBeNull();
+
+      mockFetch
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ access_token: 'tok-2' }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              sub: 'google-sub-2',
+              email: 'valid@example.com',
+              email_verified: 'true',
+              name: 'Valid User',
+              picture: 'javascript:alert(1)',
+            }),
+            { status: 200 },
+          ),
+        );
+
+      const verified = await service.exchangeCodeForProfile('google', 'code-2', 'verifier-2');
+      expect(verified.emailVerified).toBe(true);
+      expect(verified.avatarUrl).toBeNull();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });

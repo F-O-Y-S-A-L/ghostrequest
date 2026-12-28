@@ -148,13 +148,15 @@ export class AuthController {
   @ApiOperation({ summary: 'Generate OAuth provider authorization URL with CSRF state cookie' })
   async getOAuthUrl(
     @Param('provider') providerParam: string,
+    @Query('mode') modeParam: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ) {
     if (providerParam !== 'google' && providerParam !== 'github') {
       throw new BadRequestException('Unsupported OAuth provider. Use google or github.');
     }
     const provider: OAuthProvider = providerParam;
-    const { url, nonce } = await this.oauthService.createAuthorizationUrl(provider);
+    const intent = modeParam === 'register' ? 'register' : 'login';
+    const { url, nonce } = await this.oauthService.createAuthorizationUrl(provider, intent);
     const isHttps = this.oauthService.isHttpsContext();
     res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
       httpOnly: true,
