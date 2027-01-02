@@ -1,0 +1,77 @@
+name: Publish .NET SDK to NuGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, pack, and verify clean consumer without pushing'
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags:
+      - 'sdk-dotnet-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk-dotnet-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build, test, pack, and verify consumer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test and pack NuGet artifacts
+        working-directory: packages/sdk-dotnet
+        run: |
+          dotnet test tests/GhostRequest.Sdk.Tests.csproj -c Release --verbosity normal
+          dotnet pack GhostRequest.Sdk.csproj -c Release -o "$RUNNER_TEMP/nuget-artifacts"
+          ls -la "$RUNNER_TEMP/nuget-artifacts"
+          unzip -l "$RUNNER_TEMP/nuget-artifacts/"*.nupkg
+      - name: Verify clean external .NET consumer project
+        run: |
+          PKG_FILE=$(ls "$RUNNER_TEMP/nuget-artifacts/"*.nupkg | grep -v '\.symbols\.' | head -n 1)
+          VERSION=$(basename "$PKG_FILE" .nupkg | sed 's/^GhostRequest\.//')
+          WORKDIR="$RUNNER_TEMP/clean-dotnet-consumer"
+          dotnet new console -o "$WORKDIR" --framework net8.0
+          dotnet add "$WORKDIR" package GhostRequest --version "$VERSION" --source "$RUNNER_TEMP/nuget-artifacts"
+          cat > "$WORKDIR/Program.cs" <<'EOF'
+          using GhostRequest;
+
+          var parsed = GhostRequestClient.ParseTraceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+          if (parsed is null || parsed.TraceId != "4bf92f3577b34da6a3ce929d0e0e4736")
+              throw new Exception("traceparent parse failed");
+          Console.WriteLine($"CLEAN_DOTNET_CONSUMER_OK {parsed.TraceId}");
+          EOF
+          dotnet run --project "$WORKDIR" -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotnet-sdk-nupkg
+          path: ${{ runner.temp }}/nuget-artifacts/
+
+  publish:
+    name: Push to NuGet
+    needs: build-and-verify
+    if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    environment: nuget-publish
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dotnet-sdk-nupkg
+          path: nupkg/
+      - name: Push package and symbols to nuget.org
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "nupkg/*.nupkg" \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate

@@ -1,0 +1,91 @@
+# GhostRequest OpenTelemetry Collector Configuration
+# Receives OTLP over gRPC (4317) and HTTP/Protobuf or HTTP/JSON (4318),
+# redacts sensitive attributes, batches spans/metrics/logs, and exports
+# standards-compliant OTLP/HTTP JSON to GhostRequest.
+#
+# Required environment variables:
+#   GHOST_REQUEST_ENDPOINT  e.g. https://ghostrequest-backend.vercel.app
+#   GHOST_REQUEST_API_KEY   Project API key (stored in Secret / env var; never commit)
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins:
+            - "http://localhost:*"
+            - "http://127.0.0.1:*"
+          allowed_headers:
+            - "Content-Type"
+            - "traceparent"
+            - "tracestate"
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Scrub sensitive attributes before leaving your network boundary
+  attributes/redact:
+    actions:
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.cookie
+        action: delete
+      - key: http.response.header.set_cookie
+        action: delete
+      - key: http.request.header.x-api-key
+        action: delete
+      - key: db.user
+        action: delete
+      - key: url.full
+        pattern: "(?i)(token|api_?key|password|secret|sig|signature|code)=[^&]+"
+        action: extract
+      - key: user.email
+        action: hash
+
+  batch:
+    timeout: 5s
+    send_batch_size: 256
+    send_batch_max_size: 512
+
+exporters:
+  otlphttp/ghostrequest:
+    endpoint: "${env:GHOST_REQUEST_ENDPOINT}/api/v1/otel"
+    encoding: json
+    headers:
+      x-api-key: "${env:GHOST_REQUEST_API_KEY}"
+    timeout: 10s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 120s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]

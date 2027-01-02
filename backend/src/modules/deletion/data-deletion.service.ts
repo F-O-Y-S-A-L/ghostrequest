@@ -10,12 +10,20 @@ export interface ProjectDeletionReport {
   deleted: {
     apiKeys: number;
     spans: number;
+    logs: number;
     traces: number;
     errorOccurrences: number;
     errorGroups: number;
+    issues: number;
+    issueInvestigations: number;
+    serviceDependencies: number;
+    detectionRules: number;
     notifications: number;
+    notificationIntegrations: number;
     alertEvents: number;
     alertRules: number;
+    incidents: number;
+    releases: number;
     feedbackUnlinked: number;
     project: number;
   };
@@ -27,12 +35,20 @@ export interface AccountDeletionReport {
   deleted: {
     apiKeys: number;
     spans: number;
+    logs: number;
     traces: number;
     errorOccurrences: number;
     errorGroups: number;
+    issues: number;
+    issueInvestigations: number;
+    serviceDependencies: number;
+    detectionRules: number;
     notifications: number;
+    notificationIntegrations: number;
     alertEvents: number;
     alertRules: number;
+    incidents: number;
+    releases: number;
     notificationPreferences: number;
     feedback: number;
     projects: number;
@@ -116,25 +132,52 @@ export class DataDeletionService {
     const [
       apiKeys,
       spans,
+      logs,
       errorOccurrences,
       errorGroups,
+      issues,
+      issueInvestigations,
+      serviceDependencies,
+      detectionRules,
       notifications,
+      notificationIntegrations,
       alertEvents,
       alertRules,
+      incidents,
+      releases,
       traces,
       feedbackUnlinked,
     ] = await Promise.all([
       this.deleteInBatches(db, 'api_keys', { projectId: projObjId }),
       this.deleteInBatches(db, 'spans', { projectId: projObjId }),
+      this.deleteInBatches(db, 'logs', { projectId: projObjId }),
       this.deleteInBatches(db, 'error_occurrences', { projectId: projObjId }),
       this.deleteInBatches(db, 'error_groups', { projectId: projObjId }),
+      this.deleteInBatches(db, 'issues', { projectId: projObjId }),
+      this.deleteInBatches(db, 'issue_investigations', { projectId: projObjId }),
+      this.deleteInBatches(db, 'service_dependencies', { projectId: projObjId }),
+      this.deleteInBatches(db, 'detection_rules', { projectId: projObjId }),
       this.deleteInBatches(db, 'notifications', { projectId: projObjId }),
+      this.deleteInBatches(db, 'notification_integrations', { projectId: projObjId }),
       this.deleteInBatches(db, 'alert_events', { projectId: projObjId }),
       this.deleteInBatches(db, 'alert_rules', { projectId: projObjId }),
+      this.deleteInBatches(db, 'incidents', { projectId: projObjId }),
+      this.deleteInBatches(db, 'releases', { projectId: projObjId }),
       this.deleteInBatches(db, 'traces', { projectId: projObjId }),
       db
         .collection('feedback')
         .updateMany({ projectId: projObjId, userId: ownerObjId }, { $set: { projectId: null } }),
+    ]);
+
+    await Promise.all([
+      this.deleteInBatches(db, 'otel_metric_points', { projectId: projObjId }),
+      this.deleteInBatches(db, 'synthetic_check_results', { projectId: projObjId }),
+      this.deleteInBatches(db, 'synthetic_checks', { projectId: projObjId }),
+      this.deleteInBatches(db, 'slo_targets', { projectId: projObjId }),
+      this.deleteInBatches(db, 'ai_usage_records', { projectId: projObjId }),
+      this.deleteInBatches(db, 'ai_pricing_configs', { projectId: projObjId }),
+      this.deleteInBatches(db, 'custom_dashboards', { projectId: projObjId }),
+      this.deleteInBatches(db, 'security_findings', { projectId: projObjId }),
     ]);
 
     const projectDel = await db
@@ -146,12 +189,20 @@ export class DataDeletionService {
       deleted: {
         apiKeys,
         spans,
+        logs,
         traces,
         errorOccurrences,
         errorGroups,
+        issues,
+        issueInvestigations,
+        serviceDependencies,
+        detectionRules,
         notifications,
+        notificationIntegrations,
         alertEvents,
         alertRules,
+        incidents,
+        releases,
         feedbackUnlinked: feedbackUnlinked.modifiedCount,
         project: projectDel.deletedCount,
       },
@@ -182,12 +233,20 @@ export class DataDeletionService {
     const projectTotals = {
       apiKeys: 0,
       spans: 0,
+      logs: 0,
       traces: 0,
       errorOccurrences: 0,
       errorGroups: 0,
+      issues: 0,
+      issueInvestigations: 0,
+      serviceDependencies: 0,
+      detectionRules: 0,
       notifications: 0,
+      notificationIntegrations: 0,
       alertEvents: 0,
       alertRules: 0,
+      incidents: 0,
+      releases: 0,
     };
 
     // Phase 1: Delete potentially large child collections in bounded batches.
@@ -195,11 +254,19 @@ export class DataDeletionService {
       const [
         apiKeys,
         spans,
+        logs,
         errorOccurrences,
         errorGroups,
+        issues,
+        issueInvestigations,
+        serviceDependencies,
+        detectionRules,
         notifications,
+        notificationIntegrations,
         alertEvents,
         alertRules,
+        incidents,
+        releases,
         traces,
       ] = await Promise.all([
         this.deleteInBatches(
@@ -209,6 +276,7 @@ export class DataDeletionService {
           batchSize,
         ),
         this.deleteInBatches(db, 'spans', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'logs', { projectId: { $in: projectIds } }, batchSize),
         this.deleteInBatches(
           db,
           'error_occurrences',
@@ -216,9 +284,34 @@ export class DataDeletionService {
           batchSize,
         ),
         this.deleteInBatches(db, 'error_groups', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'issues', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(
+          db,
+          'issue_investigations',
+          { projectId: { $in: projectIds } },
+          batchSize,
+        ),
+        this.deleteInBatches(
+          db,
+          'service_dependencies',
+          { projectId: { $in: projectIds } },
+          batchSize,
+        ),
+        this.deleteInBatches(
+          db,
+          'detection_rules',
+          { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
+          batchSize,
+        ),
         this.deleteInBatches(
           db,
           'notifications',
+          { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
+          batchSize,
+        ),
+        this.deleteInBatches(
+          db,
+          'notification_integrations',
           { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
           batchSize,
         ),
@@ -234,29 +327,79 @@ export class DataDeletionService {
           { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
           batchSize,
         ),
+        this.deleteInBatches(
+          db,
+          'incidents',
+          { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
+          batchSize,
+        ),
+        this.deleteInBatches(
+          db,
+          'releases',
+          { $or: [{ projectId: { $in: projectIds } }, { ownerId: ownerObjId }] },
+          batchSize,
+        ),
         this.deleteInBatches(db, 'traces', { projectId: { $in: projectIds } }, batchSize),
       ]);
 
       projectTotals.apiKeys = apiKeys;
       projectTotals.spans = spans;
+      projectTotals.logs = logs;
       projectTotals.traces = traces;
       projectTotals.errorOccurrences = errorOccurrences;
       projectTotals.errorGroups = errorGroups;
+      projectTotals.issues = issues;
+      projectTotals.issueInvestigations = issueInvestigations;
+      projectTotals.serviceDependencies = serviceDependencies;
+      projectTotals.detectionRules = detectionRules;
       projectTotals.notifications = notifications;
+      projectTotals.notificationIntegrations = notificationIntegrations;
       projectTotals.alertEvents = alertEvents;
       projectTotals.alertRules = alertRules;
+      projectTotals.incidents = incidents;
+      projectTotals.releases = releases;
+
+      await Promise.all([
+        this.deleteInBatches(db, 'otel_metric_points', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'synthetic_check_results', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'synthetic_checks', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'slo_targets', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'ai_usage_records', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'ai_pricing_configs', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'custom_dashboards', { projectId: { $in: projectIds } }, batchSize),
+        this.deleteInBatches(db, 'security_findings', { projectId: { $in: projectIds } }, batchSize),
+      ]);
     } else {
-      const [apiKeys, notifications, alertEvents, alertRules] = await Promise.all([
+      const [
+        apiKeys,
+        detectionRules,
+        notifications,
+        notificationIntegrations,
+        alertEvents,
+        alertRules,
+        incidents,
+        releases,
+      ] = await Promise.all([
         this.deleteInBatches(db, 'api_keys', { ownerId: ownerObjId }, batchSize),
+        this.deleteInBatches(db, 'detection_rules', { ownerId: ownerObjId }, batchSize),
         this.deleteInBatches(db, 'notifications', { ownerId: ownerObjId }, batchSize),
+        this.deleteInBatches(db, 'notification_integrations', { ownerId: ownerObjId }, batchSize),
         this.deleteInBatches(db, 'alert_events', { ownerId: ownerObjId }, batchSize),
         this.deleteInBatches(db, 'alert_rules', { ownerId: ownerObjId }, batchSize),
+        this.deleteInBatches(db, 'incidents', { ownerId: ownerObjId }, batchSize),
+        this.deleteInBatches(db, 'releases', { ownerId: ownerObjId }, batchSize),
       ]);
       projectTotals.apiKeys = apiKeys;
+      projectTotals.detectionRules = detectionRules;
       projectTotals.notifications = notifications;
+      projectTotals.notificationIntegrations = notificationIntegrations;
       projectTotals.alertEvents = alertEvents;
       projectTotals.alertRules = alertRules;
+      projectTotals.incidents = incidents;
+      projectTotals.releases = releases;
     }
+
+    await db.collection('organization_members').deleteMany({ userId: ownerObjId });
 
     // Phase 2: Delete account metadata, projects, tokens, oauth states, and user document.
     // Use a MongoDB transaction when supported (Atlas/replica set); fall back cleanly on standalone mongod.

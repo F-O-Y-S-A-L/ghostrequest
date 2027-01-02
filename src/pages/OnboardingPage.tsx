@@ -18,7 +18,7 @@ interface OnboardingPageProps {
   onNavigate: (path: string) => void;
 }
 
-type FrameworkTab = 'express' | 'nestjs';
+type FrameworkTab = 'express' | 'nestjs' | 'fastify' | 'nextjs' | 'python' | 'otel';
 
 export function OnboardingPage({
   isAuthenticated,
@@ -46,7 +46,15 @@ export function OnboardingPage({
   const hasKey = isAuthenticated && Boolean(activeKey);
   const verifiedTelemetry = isAuthenticated && hasReceivedTelemetry;
 
-  const installSnippet = `# During beta (before npm publication):
+  const installSnippet =
+    framework === 'python'
+      ? `# Native Python SDK (zero runtime dependencies):
+pip install ./packages/sdk-python`
+      : framework === 'otel'
+        ? `# External OpenTelemetry SDKs (Go, Java, .NET, PHP, Ruby, Rust, Kotlin, Scala, Elixir)
+# Direct ingestion supports OTLP/HTTP JSON only. For gRPC or Protobuf, run the Collector:
+docker compose -f docker-compose.otel.yml up`
+        : `# During beta (before npm publication):
 npm --prefix packages/sdk-node run build
 npm pack ./packages/sdk-node
 npm install ./ghost-request-node-0.1.0.tgz
@@ -54,9 +62,18 @@ npm install ./ghost-request-node-0.1.0.tgz
 # After @ghost-request/node is published to npm:
 # npm install @ghost-request/node`;
 
-  const envSnippet = `GHOST_REQUEST_API_KEY="${activeKey ? `${activeKey.prefix}...${activeKey.lastFour} (paste full key shown once at creation)` : 'gr_xxxxxxxx_your_secret_key'}"
+  const envSnippet =
+    framework === 'otel'
+      ? `OTEL_SERVICE_NAME="${projectSlug}"
+OTEL_RESOURCE_ATTRIBUTES="service.namespace=core,service.version=1.0.0,deployment.environment.name=development"
+OTEL_EXPORTER_OTLP_ENDPOINT="${origin}/api/v1/otel"
+OTEL_EXPORTER_OTLP_PROTOCOL="http/json"
+OTEL_EXPORTER_OTLP_HEADERS="x-api-key=${activeKey ? `${activeKey.prefix}...${activeKey.lastFour}` : 'gr_xxxxxxxx_your_secret_key'}"`
+      : `GHOST_REQUEST_API_KEY="${activeKey ? `${activeKey.prefix}...${activeKey.lastFour} (paste full key shown once at creation)` : 'gr_xxxxxxxx_your_secret_key'}"
 GHOST_REQUEST_ENDPOINT="${origin}"
-NODE_ENV="development"`;
+GHOST_REQUEST_SERVICE_NAMESPACE="core"
+GHOST_REQUEST_SERVICE_VERSION="1.0.0"
+GHOST_REQUEST_ENVIRONMENT="development"`;
 
   const expressSnippet = `import express from 'express';
 import {
@@ -69,6 +86,7 @@ export const ghost = new GhostRequest({
   apiKey: process.env.GHOST_REQUEST_API_KEY!,
   endpoint: process.env.GHOST_REQUEST_ENDPOINT,
   serviceName: '${projectSlug}',
+  serviceNamespace: 'core',
   environment: process.env.NODE_ENV ?? 'development',
 });
 
@@ -76,7 +94,7 @@ const app = express();
 app.use(ghostExpressMiddleware(ghost));
 
 app.get('/health', async (_req, res) => {
-  await ghost.trace('db.ping', async () => ({ ok: true }), { eventType: 'db.query' });
+  await ghost.traceDbQuery('db.ping', async () => ({ ok: true }), { dbSystem: 'mongodb' });
   res.json({ status: 'ok' });
 });
 
@@ -93,6 +111,7 @@ const ghost = new GhostRequest({
   apiKey: process.env.GHOST_REQUEST_API_KEY!,
   endpoint: process.env.GHOST_REQUEST_ENDPOINT,
   serviceName: '${projectSlug}',
+  serviceNamespace: 'core',
   environment: process.env.NODE_ENV ?? 'development',
 });
 
@@ -109,6 +128,83 @@ export class AppModule implements NestModule {
   }
 }`;
 
+  const fastifySnippet = `import Fastify from 'fastify';
+import { GhostRequest, registerGhostFastifyHooks } from '@ghost-request/node';
+
+const ghost = new GhostRequest({
+  apiKey: process.env.GHOST_REQUEST_API_KEY!,
+  endpoint: process.env.GHOST_REQUEST_ENDPOINT,
+  serviceName: '${projectSlug}',
+  serviceNamespace: 'core',
+});
+
+const fastify = Fastify();
+registerGhostFastifyHooks(fastify, ghost);
+
+fastify.get('/health', async () => ({ status: 'ok' }));`;
+
+  const nextjsSnippet = `// app/api/health/route.ts (Next.js App Router)
+import { GhostRequest, withGhostRequestRoute } from '@ghost-request/node';
+
+const ghost = new GhostRequest({
+  apiKey: process.env.GHOST_REQUEST_API_KEY!,
+  endpoint: process.env.GHOST_REQUEST_ENDPOINT,
+  serviceName: '${projectSlug}',
+  serviceNamespace: 'web',
+});
+
+export const GET = withGhostRequestRoute(ghost, '/api/health', async () => {
+  return Response.json({ status: 'ok' });
+});`;
+
+  const pythonSnippet = `from ghost_request import (
+    GhostRequestClient,
+    GhostRequestConfig,
+    GhostRequestASGIMiddleware,
+    GhostRequestWSGIMiddleware,
+)
+
+cfg = GhostRequestConfig.from_env(service_name="${projectSlug}", service_namespace="core")
+ghost = GhostRequestClient(cfg)
+
+# Flask / Django (WSGI):
+# app.wsgi_app = GhostRequestWSGIMiddleware(app.wsgi_app, ghost)
+
+# FastAPI / Starlette (ASGI):
+app = GhostRequestASGIMiddleware(app, ghost)
+
+# Propagate W3C traceparent to downstream services:
+headers = ghost.inject_trace_headers()`;
+
+  const otelSnippet = `# Java / Kotlin / Scala (official OTel Java agent):
+java -javaagent:opentelemetry-javaagent.jar \\
+  -Dotel.service.name=${projectSlug} \\
+  -Dotel.resource.attributes=service.namespace=core,deployment.environment.name=development \\
+  -Dotel.exporter.otlp.protocol=http/json \\
+  -Dotel.exporter.otlp.endpoint=${origin}/api/v1/otel \\
+  -Dotel.exporter.otlp.headers=x-api-key=$GHOST_REQUEST_API_KEY \\
+  -jar app.jar
+
+# Browser SPAs (React / Vue / Angular) — @ghost-request/web (never embed API keys in browsers):
+# Forward Collector upstream to ${origin}/api/v1/otel with GHOST_REQUEST_API_KEY.
+# const ghostWeb = new GhostRequestWeb({ collectorEndpoint: 'https://otel.example.com/v1/traces', serviceName: '${projectSlug}', propagateTraceHeaderOrigins: ['https://api.example.com'] });
+
+# Ruby / Rust / Kotlin / Scala / Elixir use official OTel SDKs -> Collector:
+# otelcol --config deploy/otel-collector/otel-collector-multilang-example.yaml
+# Example apps + CI tests live under examples/otel/{ruby,rust,kotlin,scala,elixir}/
+# Go / Java / .NET / PHP SDK packages exist under packages/sdk-{go,java,dotnet,php}.
+# See docs/MULTI_LANGUAGE_INTEGRATIONS.md for exact verification status.`;
+
+  const snippetByFramework: Record<FrameworkTab, { label: string; lang: string; code: string }> = {
+    express: { label: 'src/server.ts (Native SDK)', lang: 'typescript', code: expressSnippet },
+    nestjs: { label: 'src/app.module.ts (Native SDK)', lang: 'typescript', code: nestSnippet },
+    fastify: { label: 'src/server.ts (Native SDK)', lang: 'typescript', code: fastifySnippet },
+    nextjs: { label: 'app/api/health/route.ts (Native SDK)', lang: 'typescript', code: nextjsSnippet },
+    python: { label: 'app.py (Native Python SDK)', lang: 'python', code: pythonSnippet },
+    otel: { label: 'External OTel / Collector', lang: 'bash', code: otelSnippet },
+  };
+  const activeSnippet = snippetByFramework[framework];
+
   const testRequestSnippet = `curl -i http://localhost:3001/health # replace 3001 with your app port`;
 
   // Never mark install/env/init/request/verify complete until real telemetry is verified in MongoDB.
@@ -116,9 +212,9 @@ export class AppModule implements NestModule {
     { id: 'account', title: 'Create an account', done: hasAccount },
     { id: 'project', title: 'Create a project', done: hasProject },
     { id: 'api-key', title: 'Generate an API key', done: hasKey },
-    { id: 'install', title: 'Install the Node.js SDK', done: verifiedTelemetry },
+    { id: 'install', title: 'Install SDK or Collector', done: verifiedTelemetry },
     { id: 'env', title: 'Configure environment variables', done: verifiedTelemetry },
-    { id: 'init', title: 'Add SDK initialization code', done: verifiedTelemetry },
+    { id: 'init', title: 'Add instrumentation code', done: verifiedTelemetry },
     { id: 'request', title: 'Send a test request', done: verifiedTelemetry },
     { id: 'verify', title: 'Verify your first trace appears', done: verifiedTelemetry },
   ];
@@ -137,8 +233,10 @@ export class AppModule implements NestModule {
           </span>
         </div>
         <p className="text-[14px] leading-relaxed text-ink-secondary max-w-2xl">
-          Connect a real Node.js service using <code className="font-mono text-ink">@ghost-request/node</code>.
-          Steps remain unchecked until real data exists in your account and MongoDB.
+          Connect Node.js (<code className="font-mono text-ink">@ghost-request/node</code>), Python (
+          <code className="font-mono text-ink">ghost-request</code>), or any OpenTelemetry language
+          via OTLP/HTTP JSON and the bundled Collector. Steps remain unchecked until real data exists
+          in MongoDB.
         </p>
 
         <div className="pt-2">
@@ -241,7 +339,7 @@ export class AppModule implements NestModule {
           )}
           <div>
             <p className="font-mono text-[12px] text-ink-muted">Step 4</p>
-            <h2 className="text-[16px] font-semibold text-ink">Install the Node.js SDK</h2>
+            <h2 className="text-[16px] font-semibold text-ink">Install SDK or Collector</h2>
           </div>
         </div>
         <CodeBlock label="Terminal" language="bash" code={installSnippet} />
@@ -277,22 +375,28 @@ export class AppModule implements NestModule {
               <h2 className="text-[16px] font-semibold text-ink">Add SDK initialization code</h2>
             </div>
           </div>
-          <SegmentedTabs<'express' | 'nestjs' >
-            ariaLabel="SDK framework"
-            size="sm"
-            mono
-            value={framework}
-            onChange={setFramework}
-            options={[
-              { id: 'express', label: 'express' },
-              { id: 'nestjs', label: 'nestjs' },
-            ]}
-          />
+          <div className="overflow-x-auto">
+            <SegmentedTabs
+              ariaLabel="SDK framework"
+              size="sm"
+              mono
+              value={framework}
+              onChange={setFramework}
+              options={[
+                { id: 'express', label: 'express' },
+                { id: 'nestjs', label: 'nestjs' },
+                { id: 'fastify', label: 'fastify' },
+                { id: 'nextjs', label: 'nextjs' },
+                { id: 'python', label: 'python' },
+                { id: 'otel', label: 'otel/other' },
+              ]}
+            />
+          </div>
         </div>
         <CodeBlock
-          label={framework === 'express' ? 'src/server.ts' : 'src/app.module.ts'}
-          language="typescript"
-          code={framework === 'express' ? expressSnippet : nestSnippet}
+          label={activeSnippet.label}
+          language={activeSnippet.lang}
+          code={activeSnippet.code}
         />
       </section>
 

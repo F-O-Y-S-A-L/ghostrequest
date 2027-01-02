@@ -22,10 +22,13 @@ import {
 } from '../common/decorators/current-user.decorator.js';
 import { AlertsService } from './alerts.service.js';
 import {
+  AlertActionDto,
   AlertProjectQueryDto,
   CreateAlertRuleDto,
   EvaluateAlertsDto,
   ListAlertEventsQueryDto,
+  PreviewAlertRuleDto,
+  SilenceAlertDto,
   UpdateAlertRuleDto,
 } from './dto/alerts.dto.js';
 
@@ -46,12 +49,62 @@ export class AlertsController {
   }
 
   @Get('events')
-  @ApiOperation({ summary: 'List triggered alert events for a project' })
+  @ApiOperation({ summary: 'List triggered alert events with lifecycle filters and pagination' })
   listEvents(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListAlertEventsQueryDto,
   ) {
     return this.alertsService.listEvents(user.sub, query);
+  }
+
+  @Get('events/:id')
+  @ApiOperation({ summary: 'Get alert event detail with audit trail' })
+  getAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Query() query: AlertProjectQueryDto,
+  ) {
+    return this.alertsService.getAlert(user.sub, query.projectId, id);
+  }
+
+  @Post('events/:id/acknowledge')
+  @ApiOperation({ summary: 'Acknowledge an alert event' })
+  acknowledgeAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AlertActionDto,
+  ) {
+    return this.alertsService.acknowledgeAlert(user.sub, id, dto);
+  }
+
+  @Post('events/:id/resolve')
+  @ApiOperation({ summary: 'Resolve an alert event' })
+  resolveAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AlertActionDto,
+  ) {
+    return this.alertsService.resolveAlert(user.sub, id, dto);
+  }
+
+  @Post('events/:id/reopen')
+  @ApiOperation({ summary: 'Reopen an alert event' })
+  reopenAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AlertActionDto,
+  ) {
+    return this.alertsService.reopenAlert(user.sub, id, dto);
+  }
+
+  @Post('events/:id/silence')
+  @ApiOperation({ summary: 'Silence an alert event for a configured duration' })
+  silenceAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: SilenceAlertDto,
+  ) {
+    return this.alertsService.silenceAlert(user.sub, id, dto);
   }
 
   @Post()
@@ -63,8 +116,17 @@ export class AlertsController {
     return this.alertsService.createRule(user.sub, dto);
   }
 
+  @Post('preview')
+  @ApiOperation({ summary: 'Preview whether an alert rule condition would currently trigger' })
+  previewRule(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: PreviewAlertRuleDto,
+  ) {
+    return this.alertsService.previewRule(user.sub, dto);
+  }
+
   @Post('evaluate')
-  @ApiOperation({ summary: 'Manually evaluate enabled alert rules for a project' })
+  @ApiOperation({ summary: 'Evaluate alert rules, smart issue alerts, and escalations for a project' })
   evaluateProject(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: EvaluateAlertsDto,

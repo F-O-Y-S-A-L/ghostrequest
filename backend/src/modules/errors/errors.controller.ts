@@ -42,6 +42,17 @@ export class ErrorsController {
     return this.errorsService.list(user.sub, query);
   }
 
+  @Get(':errorId/occurrences')
+  @ApiOperation({ summary: 'List paginated error occurrences with safe request context' })
+  @ApiNotFoundResponse({ description: 'Project or error group not found.' })
+  getOccurrences(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('errorId') errorId: string,
+    @Query() query: ErrorTracesQueryDto,
+  ) {
+    return this.errorsService.getOccurrences(user.sub, errorId, query);
+  }
+
   @Get(':errorId/traces')
   @ApiOperation({ summary: 'List traces affected by an error group' })
   @ApiNotFoundResponse({ description: 'Project or error group not found.' })
@@ -58,7 +69,7 @@ export class ErrorsController {
   @ApiNotFoundResponse({ description: 'Project or error group not found.' })
   getDetail(
     @CurrentUser() user: AuthenticatedUser,
-  @Param('errorId') errorId: string,
+    @Param('errorId') errorId: string,
     @Query() query: ErrorProjectQueryDto,
   ) {
     return this.errorsService.getDetail(user.sub, query.projectId, errorId);

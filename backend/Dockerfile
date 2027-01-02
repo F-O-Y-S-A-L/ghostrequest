@@ -7,7 +7,7 @@ RUN npm ci
 
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
-RUN npm run build
+RUN npm run build:frontend
 
 # ---- Runtime stage ----
 FROM node:22-alpine AS runner

@@ -292,4 +292,95 @@ describe('Express & NestJS Integrations', () => {
     expect(events[0].response?.outcome).toBe('client_error');
     expect(events[0].status).toBe('ok');
   });
+
+  it('preserves explicit status in recordEvent() even when error details are attached', async () => {
+    const { client, events } = createHarness();
+    client.recordEvent({
+      eventType: 'http.request',
+      operationName: 'GET /missing',
+      duration: 12,
+      status: 'ok',
+      request: { method: 'GET', route: '/missing', url: '/missing' },
+      response: { statusCode: 404, duration: 12, outcome: 'client_error' },
+      error: new Error('Not found'),
+    });
+
+    await client.shutdown();
+    expect(events).toHaveLength(1);
+    expect(events[0].status).toBe('ok');
+    expect(events[0].error?.message).toBe('Not found');
+    expect(events[0].response?.outcome).toBe('client_error');
+  });
+
+  it('handles 5xx and malformed getStatus() errors in NestJS interceptor and 4xx in Express error middleware', async () => {
+    const { client, events } = createHarness();
+    const interceptor = new GhostRequestNestInterceptor(client);
+    const errorMiddleware = ghostExpressErrorMiddleware(client);
+
+    const req: ExpressLikeRequest = { method: 'GET', path: '/items' };
+    const runInterceptorError = async (err: unknown) => {
+      const { res } = createMockResponse(200);
+      await new Promise<void>((resolve) => {
+        const obs = interceptor.intercept(
+          {
+            getType: () => 'http',
+            switchToHttp: () => ({
+              getRequest: () => req as never,
+              getResponse: () => res as never,
+            }),
+            getClass: () => ({ name: 'ItemsController' }),
+            getHandler: () => ({ name: 'list' }),
+          },
+          {
+            handle: () => ({
+              subscribe(observer) {
+                observer.error?.(err);
+                return { unsubscribe() {} };
+              },
+            }),
+          },
+        ) as { subscribe: (o: { error?: (e: unknown) => void }) => void };
+        obs.subscribe({ error: () => resolve() });
+      });
+    };
+
+    const serviceUnavailable = Object.assign(new Error('Upstream unavailable'), {
+      getStatus: () => 503,
+    });
+    const brokenStatusErr = Object.assign(new Error('Malformed status error'), {
+      getStatus: () => {
+        throw new Error('broken getter');
+      },
+    });
+    const floatStatusErr = Object.assign(new Error('Float status'), {
+      getStatus: () => 404.5,
+    });
+
+    await runInterceptorError(serviceUnavailable);
+    await runInterceptorError(brokenStatusErr);
+    await runInterceptorError(floatStatusErr);
+
+    const exprReq: ExpressLikeRequest = { method: 'GET', url: '/bad-input' };
+    const exprRes = createMockResponse(400);
+    const nextSpy = jest.fn();
+    errorMiddleware(new Error('Validation failed'), exprReq, exprRes.res, nextSpy);
+    expect(nextSpy).toHaveBeenCalled();
+
+    await client.shutdown();
+    expect(events).toHaveLength(4);
+    expect(events[0].response?.statusCode).toBe(503);
+    expect(events[0].response?.outcome).toBe('server_error');
+    expect(events[0].status).toBe('error');
+    expect(events[0].error?.message).toBe('Upstream unavailable');
+
+    expect(events[1].response?.statusCode).toBe(500);
+    expect(events[1].status).toBe('error');
+
+    expect(events[2].response?.statusCode).toBe(500);
+    expect(events[2].status).toBe('error');
+
+    expect(events[3].response?.statusCode).toBe(400);
+    expect(events[3].response?.outcome).toBe('client_error');
+    expect(events[3].status).toBe('error');
+  });
 });

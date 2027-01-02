@@ -4,7 +4,7 @@ import { Button } from '../components/ui/Button';
 import { CodeBlock } from '../components/ui/CodeBlock';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
-import { Input } from '../components/ui/Input';
+import { Input, Select } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { SegmentedTabs } from '../components/ui/SegmentedTabs';
@@ -13,6 +13,7 @@ import { useClipboard } from '../hooks/useClipboard';
 import {
   ApiClientError,
   getApiOrigin,
+  type ApiKeyEnvironment,
   type BackendApiKey,
   type BackendProject,
   type CreatedApiKeyResponse,
@@ -25,7 +26,12 @@ interface ApiKeysPageProps {
   error: string | null;
   activeProject: BackendProject | null;
   keys: BackendApiKey[];
-  onGenerateKey: (projectId: string, name?: string) => Promise<CreatedApiKeyResponse>;
+  onGenerateKey: (
+    projectId: string,
+    name?: string,
+    environment?: ApiKeyEnvironment,
+  ) => Promise<CreatedApiKeyResponse>;
+  onRotateKey?: (projectId: string, keyId: string) => Promise<{ revokedKey: BackendApiKey; newKey: CreatedApiKeyResponse }>;
   onRevokeKey: (projectId: string, keyId: string) => Promise<void>;
   onRetry: () => void;
   onNavigate: (path: string) => void;
@@ -38,6 +44,7 @@ export function ApiKeysPage({
   activeProject,
   keys,
   onGenerateKey,
+  onRotateKey,
   onRevokeKey,
   onRetry,
   onNavigate,
@@ -45,9 +52,10 @@ export function ApiKeysPage({
   const { copy, copiedId } = useClipboard();
   const [createOpen, setCreateOpen] = useState(false);
   const [keyName, setKeyName] = useState('');
+  const [keyEnvironment, setKeyEnvironment] = useState<ApiKeyEnvironment>('development');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [sdkFramework, setSdkFramework] = useState<'express' | 'nestjs'>('express');
+  const [sdkFramework, setSdkFramework] = useState<'express' | 'nestjs' | 'python' | 'otel'>('express');
 
   const [revealedSecret, setRevealedSecret] = useState<{
     name: string;
@@ -106,9 +114,11 @@ export function ApiKeysPage({
       const created = await onGenerateKey(
         activeProject.id,
         keyName.trim() || undefined,
+        keyEnvironment,
       );
       setCreateOpen(false);
       setKeyName('');
+      setKeyEnvironment('development');
       setSecretVisible(false);
       setRevealedSecret({
         name: created.apiKey.name,
@@ -199,6 +209,38 @@ export class AppModule implements NestModule {
   }
 }`;
 
+  const pythonSnippet = `import os
+from ghost_request import (
+    GhostRequestClient,
+    GhostRequestConfig,
+    GhostRequestWSGIMiddleware,
+)
+
+client = GhostRequestClient(
+    GhostRequestConfig(
+        api_key=os.environ["GHOST_REQUEST_API_KEY"],
+        endpoint="${origin}",
+        service_name="${activeProject.slug}",
+        environment=os.getenv("APP_ENV", "production"),
+    )
+)
+
+with client.start_span("orders.create"):
+    client.capture_log("info", "Order created")
+
+# Flask / Django / Gunicorn: app = GhostRequestWSGIMiddleware(app, client)
+client.shutdown()`;
+
+  const otelSnippet = `# OTLP/HTTP JSON only (binary protobuf and gRPC are not enabled yet)
+export OTEL_EXPORTER_OTLP_ENDPOINT="${origin}/api/v1/otel"
+export OTEL_EXPORTER_OTLP_HEADERS="x-api-key=\${GHOST_REQUEST_API_KEY}"
+export OTEL_EXPORTER_OTLP_PROTOCOL="http/json"
+
+# Supported endpoints:
+# POST ${origin}/api/v1/otel/v1/traces
+# POST ${origin}/api/v1/otel/v1/metrics
+# POST ${origin}/api/v1/otel/v1/logs`;
+
   return (
     <div className="space-y-8">
       <PageHeader
@@ -257,6 +299,7 @@ export class AppModule implements NestModule {
               <thead>
                 <tr className="border-b border-line text-[12px] font-medium text-ink-muted">
                   <th className="py-2.5 pr-4 font-medium">Name</th>
+                  <th className="py-2.5 px-4 font-medium">Environment</th>
                   <th className="py-2.5 px-4 font-medium">Masked key</th>
                   <th className="py-2.5 px-4 font-medium">Status</th>
                   <th className="py-2.5 px-4 font-medium hidden lg:table-cell">Last used</th>
@@ -266,11 +309,18 @@ export class AppModule implements NestModule {
               <tbody className="divide-y divide-line">
                 {keys.map((item) => (
                   <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
-                    <td className="py-3.5 pr-4 min-w-[180px]">
+                    <td className="py-3.5 pr-4 min-w-45">
                       <p className="text-[13.5px] font-medium text-ink">{item.name}</p>
                       <p className="mt-0.5 text-[12px] text-ink-muted">
                         Created {formatDateShort(item.createdAt)}
                       </p>
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-[12px] whitespace-nowrap">
+                      {item.environment ? (
+                        <span className="text-ink-secondary">{item.environment}</span>
+                      ) : (
+                        <span className="text-ink-muted">unscoped (legacy)</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-[12.5px] text-ink-secondary whitespace-nowrap">
                       {item.maskedKey}
@@ -297,16 +347,43 @@ export class AppModule implements NestModule {
                     </td>
                     <td className="py-3.5 pl-4 text-right whitespace-nowrap">
                       {item.status === 'active' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSubmitError(null);
-                            setConfirmRevoke(item);
-                          }}
-                          className="rounded-md px-2 py-1 text-[12.5px] font-medium text-status-err hover:bg-status-err-bg transition-colors cursor-pointer"
-                        >
-                          Revoke
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          {onRotateKey && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setSubmitError(null);
+                                try {
+                                  const res = await onRotateKey(activeProject.id, item.id);
+                                  setSecretVisible(false);
+                                  setRevealedSecret({
+                                    name: `${res.newKey.apiKey.name} (rotated)`,
+                                    secret: res.newKey.secretKey,
+                                  });
+                                } catch (err) {
+                                  setSubmitError(
+                                    err instanceof ApiClientError
+                                      ? err.message
+                                      : 'Unable to rotate API key.',
+                                  );
+                                }
+                              }}
+                              className="rounded-md px-2 py-1 text-[12.5px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink transition-colors cursor-pointer"
+                            >
+                              Rotate
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubmitError(null);
+                              setConfirmRevoke(item);
+                            }}
+                            className="rounded-md px-2 py-1 text-[12.5px] font-medium text-status-err hover:bg-status-err-bg transition-colors cursor-pointer"
+                          >
+                            Revoke
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-[12px] text-ink-muted">
                           {item.revokedAt ? `Revoked ${formatDateShort(item.revokedAt)}` : 'Inactive'}
@@ -330,7 +407,7 @@ export class AppModule implements NestModule {
               reading <code className="font-mono text-[12.5px] text-ink">GHOST_REQUEST_API_KEY</code>.
             </p>
           </div>
-          <SegmentedTabs<'express' | 'nestjs'>
+          <SegmentedTabs
             ariaLabel="SDK framework"
             variant="underline"
             size="sm"
@@ -339,14 +416,38 @@ export class AppModule implements NestModule {
             options={[
               { id: 'express', label: 'Express' },
               { id: 'nestjs', label: 'NestJS' },
+              { id: 'python', label: 'Python SDK' },
+              { id: 'otel', label: 'OpenTelemetry' },
             ]}
           />
         </div>
 
         <CodeBlock
-          label={sdkFramework === 'express' ? 'src/server.ts' : 'src/app.module.ts'}
-          language="typescript"
-          code={sdkFramework === 'express' ? expressSnippet : nestSnippet}
+          label={
+            sdkFramework === 'express'
+              ? 'src/server.ts'
+              : sdkFramework === 'nestjs'
+                ? 'src/app.module.ts'
+                : sdkFramework === 'python'
+                  ? 'app.py'
+                  : 'otlp-http-json.sh'
+          }
+          language={
+            sdkFramework === 'python'
+              ? 'python'
+              : sdkFramework === 'otel'
+                ? 'bash'
+                : 'typescript'
+          }
+          code={
+            sdkFramework === 'express'
+              ? expressSnippet
+              : sdkFramework === 'nestjs'
+                ? nestSnippet
+                : sdkFramework === 'python'
+                  ? pythonSnippet
+                  : otelSnippet
+          }
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-ink-muted">
@@ -373,12 +474,31 @@ export class AppModule implements NestModule {
         <form onSubmit={handleCreate} className="space-y-4">
           <Input
             label="Key name (optional)"
-            placeholder="Production API server"
+            placeholder="Staging API server"
             value={keyName}
             onChange={(e) => setKeyName(e.target.value)}
             disabled={isSubmitting}
             autoFocus
           />
+
+          <div className="space-y-1.5">
+            <label htmlFor="api-key-environment" className="text-[13px] font-medium text-ink">
+              Environment
+            </label>
+            <Select
+              id="api-key-environment"
+              value={keyEnvironment}
+              onChange={(e) => setKeyEnvironment(e.target.value as ApiKeyEnvironment)}
+              disabled={isSubmitting}
+            >
+              <option value="development">development</option>
+              <option value="staging">staging</option>
+              <option value="production">production</option>
+            </Select>
+            <p className="text-[12px] text-ink-muted">
+              Telemetry ingested with this key is attributed to this environment.
+            </p>
+          </div>
 
           {submitError && (
             <div

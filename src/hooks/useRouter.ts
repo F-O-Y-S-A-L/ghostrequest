@@ -37,6 +37,16 @@ export function parseHash(rawHash: string): ParsedRoute {
     };
   }
 
+  const issueMatch = path.match(/^\/issues\/([^/]+)$/);
+  if (issueMatch) {
+    return {
+      pattern: '/issues/:id',
+      path,
+      params: { id: decodeURIComponent(issueMatch[1]) },
+      query,
+    };
+  }
+
   const projectMatch = path.match(/^\/projects\/([^/]+)$/);
   if (projectMatch) {
     return {
@@ -55,10 +65,36 @@ export function parseHash(rawHash: string): ParsedRoute {
       return { pattern: '/traces', path, params: {}, query };
     case '/errors':
       return { pattern: '/errors', path, params: {}, query };
+    case '/issues':
+      return { pattern: '/issues', path, params: {}, query };
+    case '/logs':
+      return { pattern: '/logs', path, params: {}, query };
+    case '/monitoring':
+      return { pattern: '/monitoring', path, params: {}, query };
+    case '/service-map':
+      return { pattern: '/service-map', path, params: {}, query };
     case '/analytics':
       return { pattern: '/analytics', path, params: {}, query };
+    case '/operations':
+      return { pattern: '/operations', path, params: {}, query };
     case '/alerts':
       return { pattern: '/alerts', path, params: {}, query };
+    case '/incidents':
+      return { pattern: '/incidents', path, params: {}, query };
+    case '/releases':
+      return { pattern: '/releases', path, params: {}, query };
+    case '/synthetics':
+      return { pattern: '/synthetics', path, params: {}, query };
+    case '/slos':
+      return { pattern: '/slos', path, params: {}, query };
+    case '/costs':
+      return { pattern: '/costs', path, params: {}, query };
+    case '/dashboards':
+      return { pattern: '/dashboards', path, params: {}, query };
+    case '/security':
+      return { pattern: '/security', path, params: {}, query };
+    case '/team':
+      return { pattern: '/team', path, params: {}, query };
     case '/projects':
       return { pattern: '/projects', path, params: {}, query };
     case '/api-keys':

@@ -6,12 +6,14 @@
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import type { ApiKeyEnvironment } from '../../api-keys/schemas/api-key.schema.js';
 import { ApiKeysService } from '../../api-keys/api-keys.service.js';
 
 export interface IngestContext {
   apiKeyId: string;
   projectId: string;
   ownerId: string;
+  environment?: ApiKeyEnvironment | null;
 }
 
 export interface IngestRequest extends Request {
@@ -31,7 +33,7 @@ export class ApiKeyAuthGuard implements CanActivate {
     }
 
     const result = await this.apiKeysService.verifyRawKey(rawKey);
-    if (result.valid === false) {
+    if (!result.valid) {
       switch (result.reason) {
         case 'revoked':
           throw new UnauthorizedException('API key has been revoked.');
@@ -50,6 +52,7 @@ export class ApiKeyAuthGuard implements CanActivate {
       apiKeyId: result.apiKeyId,
       projectId: result.projectId,
       ownerId: result.ownerId,
+      environment: result.environment ?? null,
     };
 
     // Safely update lastUsedAt without delaying ingestion or throwing.
@@ -76,4 +79,3 @@ export class ApiKeyAuthGuard implements CanActivate {
     return undefined;
   }
 }
-

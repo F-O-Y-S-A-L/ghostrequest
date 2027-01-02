@@ -1,48 +1,49 @@
-import type { RedactionConfig } from "../types";
+import type { RedactionConfig } from '../types.js';
 
 const DEFAULT_SENSITIVE_KEYS = [
-  "authorization",
-  "cookie",
-  "set-cookie",
-  "password",
-  "passwd",
-  "secret",
-  "token",
-  "access_token",
-  "accesstoken",
-  "refresh_token",
-  "refreshtoken",
-  "api_key",
-  "apikey",
-  "x-api-key",
-  "client_secret",
-  "private_key",
-  "credential",
-  "session",
-  "bearer",
-  "ssn",
-  "credit_card",
-  "card_number",
-  "cvv",
-  "env",
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'password',
+  'passwd',
+  'secret',
+  'token',
+  'access_token',
+  'accesstoken',
+  'refresh_token',
+  'refreshtoken',
+  'api_key',
+  'apikey',
+  'x-api-key',
+  'client_secret',
+  'private_key',
+  'credential',
+  'session',
+  'bearer',
+  'ssn',
+  'credit_card',
+  'card_number',
+  'cvv',
 ];
 
+const EXACT_SENSITIVE_KEYS = new Set(['env', 'dotenv', 'process_env']);
+
 const DEFAULT_SENSITIVE_QUERY_PARAMS = [
-  "token",
-  "access_token",
-  "refresh_token",
-  "api_key",
-  "apikey",
-  "key",
-  "secret",
-  "password",
-  "passwd",
-  "sig",
-  "signature",
-  "auth",
-  "code",
-  "session",
-  "sessionid",
+  'token',
+  'access_token',
+  'refresh_token',
+  'api_key',
+  'apikey',
+  'key',
+  'secret',
+  'password',
+  'passwd',
+  'sig',
+  'signature',
+  'auth',
+  'code',
+  'session',
+  'sessionid',
 ];
 
 export interface RedactionRules {
@@ -59,18 +60,23 @@ export function buildRedactionRules(config?: RedactionConfig): RedactionRules {
   return {
     keys: [...DEFAULT_SENSITIVE_KEYS, ...extraKeys],
     queryParams: new Set([...DEFAULT_SENSITIVE_QUERY_PARAMS, ...extraParams]),
-    replacement: config?.replacement ?? "[REDACTED]",
+    replacement: config?.replacement ?? '[REDACTED]',
   };
 }
 
 export function isSensitiveKey(key: string, rules: RedactionRules): boolean {
   const lower = key.toLowerCase();
-
-  if (lower === "environment") return false;
-
-  return rules.keys.some(
-    (pattern) => lower === pattern || lower.includes(pattern),
-  );
+  const normalized = lower.replace(/-/g, '_');
+  if (EXACT_SENSITIVE_KEYS.has(lower) || EXACT_SENSITIVE_KEYS.has(normalized)) return true;
+  return rules.keys.some((pattern) => {
+    const normPattern = pattern.replace(/-/g, '_');
+    return (
+      lower === pattern ||
+      lower.includes(pattern) ||
+      normalized === normPattern ||
+      normalized.includes(normPattern)
+    );
+  });
 }
 
 export function redactText(
@@ -81,12 +87,20 @@ export function redactText(
 ): string {
   let out = input
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, `Bearer ${rules.replacement}`)
+    .replace(/gr_[0-9a-f]{8}_[A-Za-z0-9_-]{8,}/g, rules.replacement)
     .replace(
-      /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+      /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g,
       rules.replacement,
     )
-    .replace(/\bgr_[0-9a-f]{8}_[A-Za-z0-9_-]{8,}\b/g, rules.replacement)
-    .replace(/\bsk_live_[A-Za-z0-9_-]+\b/g, rules.replacement)
+    .replace(
+      /(?<![A-Za-z0-9_-])(?:sk_live_|sk_test_|sk-|ghp_|AIza)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g,
+      rules.replacement,
+    )
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, rules.replacement)
+    .replace(
+      /((?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|rediss):\/\/)([^:@/\s]+):([^@/\s]+)@/gi,
+      `$1${rules.replacement}:${rules.replacement}@`,
+    )
     .replace(
       /(password|passwd|secret|token|api[_-]?key)=([^&\s]+)/gi,
       `$1=${rules.replacement}`,
@@ -113,7 +127,7 @@ export function redactHeaders(
     if (isSensitiveKey(key, rules)) {
       sanitized[key] = rules.replacement;
     } else {
-      const joined = Array.isArray(val) ? val.join(", ") : val;
+      const joined = Array.isArray(val) ? val.join(', ') : val;
       sanitized[key] = redactText(joined, rules, 256);
     }
   }
@@ -128,52 +142,52 @@ export function sanitizeUrl(
   const includeQuery = options?.includeQueryParams ?? false;
   const maxLength = options?.maxLength ?? 2048;
   const trimmed = rawUrl.trim();
-  if (!trimmed) return "/";
+  if (!trimmed) return '/';
 
-  const isRelative = trimmed.startsWith("/");
+  const isRelative = trimmed.startsWith('/');
   try {
     const parsed = isRelative
-      ? new URL(trimmed, "http://placeholder.local")
+      ? new URL(trimmed, 'http://placeholder.local')
       : new URL(trimmed);
 
-    if (
-      !isRelative &&
-      parsed.protocol !== "http:" &&
-      parsed.protocol !== "https:"
-    ) {
-      return "[DISALLOWED_SCHEME]";
+    if (!isRelative && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '[DISALLOWED_SCHEME]';
     }
 
-    parsed.username = "";
-    parsed.password = "";
-    parsed.hash = "";
+    parsed.username = '';
+    parsed.password = '';
+    parsed.hash = '';
 
-    if (!includeQuery) {
-      parsed.search = "";
-    } else {
-      for (const key of Array.from(parsed.searchParams.keys())) {
+    let search = '';
+    if (includeQuery) {
+      const pairs: string[] = [];
+      for (const [key, value] of parsed.searchParams.entries()) {
+        const lowerKey = key.toLowerCase();
+        const normKey = lowerKey.replace(/-/g, '_');
         if (
-          rules.queryParams.has(key.toLowerCase()) ||
+          rules.queryParams.has(lowerKey) ||
+          rules.queryParams.has(normKey) ||
           isSensitiveKey(key, rules)
         ) {
-          parsed.searchParams.set(key, rules.replacement);
+          const encodedKeyEq = new URLSearchParams([[key, '']]).toString();
+          pairs.push(`${encodedKeyEq}${rules.replacement}`);
+        } else {
+          pairs.push(new URLSearchParams([[key, value]]).toString());
         }
       }
+      if (pairs.length > 0) {
+        search = `?${pairs.join('&')}`;
+      }
     }
+    parsed.search = '';
 
-    const result = isRelative
-      ? `${parsed.pathname}${parsed.search}`
-      : parsed.toString();
+    const base = isRelative ? parsed.pathname : parsed.toString();
+    const result = `${base}${search}`;
 
-    return redactText(result, rules, maxLength).replace(
-      /%5BREDACTED%5D/gi,
-      rules.replacement,
-    );
+    return redactText(result, rules, maxLength);
   } catch {
-    const withoutFragment = trimmed.split("#")[0];
-    const stripped = includeQuery
-      ? withoutFragment
-      : withoutFragment.split("?")[0];
+    const withoutFragment = trimmed.split('#')[0];
+    const stripped = includeQuery ? withoutFragment : withoutFragment.split('?')[0];
     return redactText(stripped, rules, maxLength);
   }
 }

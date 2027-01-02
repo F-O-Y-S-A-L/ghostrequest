@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -22,8 +23,11 @@ import {
 import {
   AlertSeverity,
   Notification,
+  type NotificationChannel,
   NotificationDocument,
 } from './schemas/notification.schema.js';
+import type { IntegrationPriority } from './schemas/notification-integration.schema.js';
+import { NotificationIntegrationsService } from './notification-integrations.service.js';
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   info: 1,
@@ -36,9 +40,10 @@ export interface NotificationView {
   projectId: string;
   ownerId: string;
   alertEventId: string;
-  channel: 'in_app' | 'email';
+  channel: NotificationChannel;
   recipient: string;
   severity: AlertSeverity;
+  priority?: IntegrationPriority | null;
   title: string;
   message: string;
   status: 'pending' | 'sent' | 'failed' | 'skipped';
@@ -67,7 +72,11 @@ export interface DispatchAlertNotificationInput {
   projectId: Types.ObjectId;
   ownerId: Types.ObjectId;
   alertEventId: Types.ObjectId;
+  eventType?: 'alert.triggered' | 'alert.escalated' | 'alert.resolved';
   severity: AlertSeverity;
+  priority?: IntegrationPriority;
+  serviceName?: string | null;
+  environment?: string | null;
   title: string;
   message: string;
 }
@@ -80,6 +89,7 @@ export interface DispatchResult {
 
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
   private readonly maxEmailRetries: number;
 
   constructor(
@@ -91,6 +101,7 @@ export class NotificationsService {
     private readonly usersService: UsersService,
     configService: ConfigService,
     @Optional() private readonly metricsService?: MetricsService,
+    @Optional() private readonly integrationsService?: NotificationIntegrationsService,
   ) {
     const appConfig = configService.getOrThrow<AppConfig>('app');
     this.maxEmailRetries = Math.max(1, Math.min(5, appConfig.emailMaxRetries));
@@ -106,9 +117,10 @@ export class NotificationsService {
       projectId: String(raw.projectId),
       ownerId: String(raw.ownerId),
       alertEventId: String(raw.alertEventId),
-      channel: raw.channel as 'in_app' | 'email',
+      channel: raw.channel as NotificationChannel,
       recipient: String(raw.recipient),
       severity: raw.severity as AlertSeverity,
+      priority: (raw.priority as IntegrationPriority | null) ?? null,
       title: String(raw.title),
       message: String(raw.message),
       status: raw.status as 'pending' | 'sent' | 'failed' | 'skipped',
@@ -351,6 +363,36 @@ export class NotificationsService {
         this.metricsService?.recordNotificationFailure();
         emailStatus = 'failed';
       }
+    }
+
+    // 3. Project notification integrations (Slack, Discord, generic Webhook, Email)
+    if (this.integrationsService) {
+      const priority: IntegrationPriority =
+        input.priority ??
+        (input.severity === 'critical'
+          ? 'critical'
+          : input.severity === 'warning'
+            ? 'medium'
+            : 'low');
+      await this.integrationsService
+        .dispatchForAlertEvent({
+          projectId: input.projectId,
+          ownerId: input.ownerId,
+          alertEventId: input.alertEventId,
+          eventType: input.eventType,
+          severity: input.severity,
+          priority,
+          title: input.title,
+          message: input.message,
+          serviceName: input.serviceName ?? null,
+          environment: input.environment ?? null,
+        })
+        .catch((err: unknown) => {
+          this.metricsService?.recordNotificationFailure();
+          this.logger.warn(
+            `Failed to dispatch external integration notifications for alertEvent=${input.alertEventId.toString()}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
     }
 
     return { inAppStatus, emailStatus, attempts: emailAttempts };

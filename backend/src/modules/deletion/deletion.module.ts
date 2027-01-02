@@ -10,6 +10,6 @@ import { DataDeletionService } from './data-deletion.service.js';
   imports: [NotificationsModule],
   controllers: [AccountDeletionCronController],
   providers: [DataDeletionService, AccountDeletionWorkerService, CronSecretGuard],
-  exports: [DataDeletionService, AccountDeletionWorkerService],
+  exports: [DataDeletionService, AccountDeletionWorkerService, CronSecretGuard],
 })
 export class DeletionModule {}

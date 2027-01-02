@@ -51,9 +51,9 @@ export class AlertsEvaluatorService implements OnModuleInit, OnModuleDestroy {
     try {
       const summary = await this.alertsService.evaluateAllEnabledRules();
       this.metricsService?.recordAlertEvaluation(summary.triggeredCount);
-      if (summary.triggeredCount > 0) {
+      if (summary.triggeredCount > 0 || (summary.escalatedCount ?? 0) > 0) {
         this.logger.log(
-          `Alert evaluation triggered ${summary.triggeredCount} alert(s) out of ${summary.evaluatedCount} rule(s).`,
+          `Alert evaluation triggered ${summary.triggeredCount} alert(s), escalated ${summary.escalatedCount ?? 0} out of ${summary.evaluatedCount} rule(s).`,
         );
       }
     } catch (err) {

@@ -1,0 +1,54 @@
+{
+  "name": "@ghost-request/web",
+  "version": "0.1.0-beta.1",
+  "type": "module",
+  "sideEffects": false,
+  "description": "Lightweight browser OpenTelemetry/OTLP-JSON RUM SDK for React, Vue, and Angular apps (routes through OTel Collector, never embeds API keys).",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "ghost-request",
+    "observability",
+    "rum",
+    "browser",
+    "opentelemetry",
+    "otlp",
+    "tracing",
+    "react",
+    "vue",
+    "angular"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "scripts": {
+    "clean": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist',{recursive:true,force:true}))\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "verify:pack": "npm run build && npm pack --dry-run",
+    "prepublishOnly": "npm run typecheck && npm run build && npm run test"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

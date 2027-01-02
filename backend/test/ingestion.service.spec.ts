@@ -315,10 +315,16 @@ describe('IngestionService & Guards', () => {
       apiKeyId,
       projectId,
       ownerId,
+      environment: 'staging',
     });
     const valid = makeCtx({ 'x-api-key': 'gr_12345678_validkeyvalue123456789' });
     expect(await guard.canActivate(valid.ctx)).toBe(true);
-    expect(valid.req.ingestContext).toEqual({ apiKeyId, projectId, ownerId });
+    expect(valid.req.ingestContext).toEqual({
+      apiKeyId,
+      projectId,
+      ownerId,
+      environment: 'staging',
+    });
     expect(apiKeysService.markUsed).toHaveBeenCalledWith(apiKeyId);
   });
 

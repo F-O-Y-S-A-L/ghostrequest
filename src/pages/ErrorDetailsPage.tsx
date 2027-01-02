@@ -19,6 +19,7 @@ import {
   type ErrorAffectedTraceItem,
   type ErrorDetailResponse,
   type ErrorGroupStatus,
+  type ErrorOccurrenceItem,
 } from '../services/apiClient';
 import type { HttpMethod } from '../types';
 import { cn, formatDuration, formatTimestamp } from '../utils/format';
@@ -41,6 +42,8 @@ export function ErrorDetailsPage({
   const { copy, copiedId } = useClipboard();
   const [detail, setDetail] = useState<ErrorDetailResponse | null>(null);
   const [traces, setTraces] = useState<ErrorAffectedTraceItem[]>([]);
+  const [occurrences, setOccurrences] = useState<ErrorOccurrenceItem[]>([]);
+  const [selectedOccEventId, setSelectedOccEventId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
@@ -50,12 +53,19 @@ export function ErrorDetailsPage({
     setLoading(true);
     setError(null);
     try {
-      const [detailRes, tracesRes] = await Promise.all([
+      const [detailRes, tracesRes, occRes] = await Promise.all([
         errorsApi.detail(projectId, errorId),
         errorsApi.traces({ projectId, errorId, page: 1, limit: 25 }),
+        errorsApi.occurrences({ projectId, errorId, page: 1, limit: 20 }),
       ]);
       setDetail(detailRes);
       setTraces(tracesRes.items);
+      setOccurrences(occRes.items);
+      setSelectedOccEventId((prev) =>
+        prev && occRes.items.some((o) => o.eventId === prev)
+          ? prev
+          : occRes.items[0]?.eventId ?? null,
+      );
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load error details.');
     } finally {
@@ -174,6 +184,23 @@ export function ErrorDetailsPage({
                 )}
               >
                 {group.status}
+              </span>
+              <span aria-hidden="true" className="text-ink-muted">·</span>
+              <span
+                className={cn(
+                  'font-medium',
+                  group.errorCategory === 'expected_http'
+                    ? 'text-status-warn'
+                    : group.errorCategory === 'unexpected_app'
+                      ? 'text-status-err'
+                      : 'text-ink-muted',
+                )}
+              >
+                {group.errorCategory === 'expected_http'
+                  ? `Expected HTTP${group.statusCode ? ` (${group.statusCode})` : ''}`
+                  : group.errorCategory === 'unexpected_app'
+                    ? `Unexpected app failure${group.statusCode ? ` (${group.statusCode})` : ''}`
+                    : 'Unclassified'}
               </span>
               <span aria-hidden="true" className="text-ink-muted">·</span>
               <span className="font-mono text-ink-muted truncate">{group.operationName}</span>
@@ -322,6 +349,108 @@ export function ErrorDetailsPage({
         ) : (
           <div className="border-t border-b border-line py-5 text-[13px] text-ink-muted">
             No stack trace was attached to the captured error spans.
+          </div>
+        )}
+      </section>
+
+      {/* Individual occurrences with safe request context */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[15px] font-semibold text-ink">Individual occurrences</h2>
+          <span className="text-[12.5px] font-mono tabular-nums text-ink-muted">
+            {occurrences.length} latest
+          </span>
+        </div>
+        {occurrences.length === 0 ? (
+          <p className="border-t border-line py-4 text-[13px] text-ink-muted">
+            No individual occurrence records found.
+          </p>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-5">
+            <ul className="lg:col-span-2 divide-y divide-line border-t border-b border-line max-h-[340px] overflow-y-auto">
+              {occurrences.map((occ) => {
+                const active = selectedOccEventId === occ.eventId;
+                return (
+                  <li key={occ.eventId}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOccEventId(occ.eventId)}
+                      className={cn(
+                        'w-full text-left px-3 py-2.5 transition-colors cursor-pointer',
+                        active ? 'bg-surface-elevated' : 'hover:bg-surface',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="font-mono text-ink truncate">{occ.serviceName}</span>
+                        <span className="font-mono text-ink-muted shrink-0">
+                          {occ.environment}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 font-mono text-[11.5px] text-ink-muted tabular-nums">
+                        {formatTimestamp(occ.occurredAt, timezone)}
+                        {occ.response?.statusCode ? ` · HTTP ${occ.response.statusCode}` : ''}
+                      </p>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="lg:col-span-3 space-y-3">
+              {(() => {
+                const occ = occurrences.find((o) => o.eventId === selectedOccEventId) ?? occurrences[0];
+                if (!occ) return null;
+                return (
+                  <div className="rounded-md border border-line bg-surface p-4 space-y-3 text-[13px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-[12px] text-ink-muted">
+                        Span: <span className="text-ink">{occ.spanId ?? '—'}</span>
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate(`/logs?traceId=${encodeURIComponent(occ.traceId)}`)}
+                          className="text-[12px] font-medium text-accent hover:text-accent-hover cursor-pointer"
+                        >
+                          View logs
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate(`/traces/${encodeURIComponent(occ.traceId)}`)}
+                          className="text-[12px] font-medium text-accent hover:text-accent-hover cursor-pointer"
+                        >
+                          Inspect trace
+                        </button>
+                      </div>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-3 text-[12px] border-t border-line pt-3">
+                      <div>
+                        <dt className="text-ink-muted">Request</dt>
+                        <dd className="mt-0.5 font-mono text-ink break-all">
+                          {occ.request ? `${occ.request.method} ${occ.request.url}` : occ.operationName ?? '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-muted">Response</dt>
+                        <dd className="mt-0.5 font-mono text-ink">
+                          {occ.response
+                            ? `HTTP ${occ.response.statusCode} · ${formatDuration(occ.response.duration)}`
+                            : occ.duration !== null
+                              ? formatDuration(occ.duration)
+                              : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                    {occ.metadata && Object.keys(occ.metadata).length > 0 && (
+                      <CodeBlock
+                        language="json"
+                        label="Safe metadata (redacted)"
+                        code={JSON.stringify(occ.metadata, null, 2)}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
           </div>
         )}
       </section>

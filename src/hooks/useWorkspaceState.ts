@@ -7,6 +7,7 @@ import {
 } from '../data/previewData';
 import type {
   ApiKey,
+  DashboardRefreshMode,
   EnvironmentName,
   OnboardingStepState,
   Project,
@@ -14,6 +15,8 @@ import type {
   UserProfile,
   WorkspacePreferences,
 } from '../types';
+
+const VALID_REFRESH_MODES: DashboardRefreshMode[] = ['realtime', '10s', '30s', '60s', 'off'];
 
 const STORAGE_KEY = 'ghost_request_phase1_state_v1';
 
@@ -33,6 +36,7 @@ const DEFAULT_PREFERENCES: WorkspacePreferences = {
   showPreviewData: true,
   timezone: 'UTC',
   autoExpandErrors: true,
+  refreshMode: 'realtime',
 };
 
 const DEFAULT_STATE: PersistedState = {
@@ -56,6 +60,11 @@ function loadInitialState(): PersistedState {
       preferences: {
         ...DEFAULT_PREFERENCES,
         ...(parsed.preferences ?? {}),
+        refreshMode: VALID_REFRESH_MODES.includes(
+          parsed.preferences?.refreshMode as DashboardRefreshMode,
+        )
+          ? (parsed.preferences!.refreshMode as DashboardRefreshMode)
+          : DEFAULT_PREFERENCES.refreshMode,
       },
       projects:
         Array.isArray(parsed.projects) && parsed.projects.length > 0
@@ -270,7 +279,7 @@ export function useWorkspaceState() {
     (keyId: string): { key: ApiKey; fullSecret: string } | null => {
       const existing = state.apiKeys.find((k) => k.id === keyId);
       if (!existing) return null;
-      const secret = generatePreviewSecret(existing.environment);
+      const secret = generatePreviewSecret(existing.environment ?? 'development');
       const updated: ApiKey = {
         ...existing,
         id: `key_${Date.now().toString(36)}`,
@@ -354,7 +363,7 @@ export function useWorkspaceState() {
       {
         id: 'install',
         title: 'Install the Node.js SDK',
-        description: 'Add @ghostrequest/node to your service dependencies.',
+        description: 'Add @ghost-request/node to your service dependencies.',
         completed: done.has('install'),
       },
       {

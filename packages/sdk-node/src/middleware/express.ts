@@ -1,10 +1,10 @@
-import type { GhostRequest } from '../client';
+import type { GhostRequest } from '../client.js';
 import {
   generateId,
   outcomeFromStatusCode,
-} from '../tracer';
-import { redactHeaders, sanitizeUrl } from '../utils/redaction';
-import { serializeBodyPreview } from '../utils/serialization';
+} from '../tracer.js';
+import { redactHeaders, sanitizeUrl } from '../utils/redaction.js';
+import { serializeBodyPreview } from '../utils/serialization.js';
 
 export interface ExpressLikeRequest {
   method?: string;
@@ -146,8 +146,12 @@ export function ghostExpressMiddleware(
       });
     };
 
-    const onFinish = (): void => recordOnce(false);
+    const onFinish = (): void => {
+      res.removeListener?.('close', onClose);
+      recordOnce(false);
+    };
     const onClose = (): void => {
+      res.removeListener?.('finish', onFinish);
       if (!res.writableEnded) {
         recordOnce(true);
       }
@@ -200,13 +204,14 @@ export function ghostExpressErrorMiddleware(
           maxLength: 2048,
         },
       );
+      const statusCode = res.statusCode >= 400 ? res.statusCode : 500;
       client.captureError(err, {
         operationName: `${method} ${route}`,
         request: { method, route, url },
         response: {
-          statusCode: res.statusCode >= 400 ? res.statusCode : 500,
+          statusCode,
           duration: 0,
-          outcome: 'server_error',
+          outcome: outcomeFromStatusCode(statusCode),
         },
       });
     }

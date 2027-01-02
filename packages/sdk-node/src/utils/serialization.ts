@@ -2,7 +2,7 @@ import {
   isSensitiveKey,
   redactText,
   type RedactionRules,
-} from './redaction';
+} from './redaction.js';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -48,7 +48,12 @@ export function safeSerializeMetadata(
       };
     }
     if (typeof value !== 'object') {
-      return String(value).slice(0, 128);
+      return redactText(
+        String(value),
+        rules,
+        Math.min(maxStringLength, 128),
+        options?.apiKeyToScrub,
+      );
     }
 
     if (seen.has(value)) {

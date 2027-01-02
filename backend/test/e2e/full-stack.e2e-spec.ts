@@ -58,6 +58,7 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
     process.env.AUTH_THROTTLE_LIMIT = '100';
     process.env.SWAGGER_ENABLED = 'false';
     process.env.CRON_SECRET = e2eCronSecret;
+    process.env.BETA_ADMIN_EMAILS = 'platform.admin@example.com';
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -779,12 +780,38 @@ describe('Ghost Request End-to-End (SDK -> Ingestion API -> MongoDB -> Trace Que
       .expect(200);
     expect(echoRes.headers['x-request-id']).toBe(customReqId);
 
-    // Protected ops metrics endpoint requires JWT
+    // Protected ops metrics endpoint requires JWT AND platform administrator privileges
     await http.get('/api/v1/ops/metrics').expect(401);
-    const metricsRes = await http
+    await http
       .get('/api/v1/ops/metrics')
       .set('Authorization', `Bearer ${tokenA}`)
+      .expect(403);
+    await http
+      .get('/api/v1/ops/metrics')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .expect(403);
+
+    await http
+      .post('/api/v1/auth/register')
+      .send({
+        name: 'Platform Admin',
+        email: 'platform.admin@example.com',
+        password: 'AdminStrongPassword789!',
+        organization: 'GhostRequest Ops',
+      })
+      .expect(201);
+    const adminCode = extractLatestCode('platform.admin@example.com');
+    const verifyAdmin = await http
+      .post('/api/v1/auth/verify-email')
+      .send({ email: 'platform.admin@example.com', code: adminCode })
       .expect(200);
+    const adminToken = verifyAdmin.body.data.accessToken as string;
+    const metricsRes = await http
+      .get('/api/v1/ops/metrics')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(metricsRes.body.data.scope).toBe('per-api-instance-in-memory');
+    expect(metricsRes.body.data.isMultiInstanceAggregated).toBe(false);
     expect(metricsRes.body.data.http.requestsTotal).toBeGreaterThan(0);
     expect(metricsRes.body.data.ingestion.batchesTotal).toBeGreaterThan(0);
 

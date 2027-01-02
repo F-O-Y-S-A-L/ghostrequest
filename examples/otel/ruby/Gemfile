@@ -1,0 +1,16 @@
+source 'https://rubygems.org'
+
+gem 'opentelemetry-api', '~> 1.4'
+gem 'opentelemetry-sdk', '~> 1.6'
+gem 'opentelemetry-exporter-otlp', '~> 0.29'
+gem 'opentelemetry-instrumentation-rack', '~> 0.24'
+gem 'opentelemetry-instrumentation-sinatra', '~> 0.24'
+gem 'opentelemetry-instrumentation-net_http', '~> 0.23'
+
+# Web framework + test dependencies (Sinatra integration app)
+gem 'sinatra', '~> 4.0'
+gem 'rack', '~> 3.0'
+gem 'rackup', '~> 2.1'
+gem 'rack-test', '~> 2.1'
+gem 'minitest', '~> 5.22'
+gem 'webrick', '~> 1.8'

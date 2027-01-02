@@ -2,7 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
 export type NotificationDocument = HydratedDocument<Notification>;
-export type NotificationChannel = 'in_app' | 'email';
+export type NotificationChannel = 'in_app' | 'email' | 'slack' | 'discord' | 'webhook';
 export type NotificationStatus = 'pending' | 'sent' | 'failed' | 'skipped';
 export type AlertSeverity = 'info' | 'warning' | 'critical';
 
@@ -19,6 +19,9 @@ export type AlertSeverity = 'info' | 'warning' | 'critical';
       if (ret.alertEventId) {
         ret.alertEventId = String(ret.alertEventId);
       }
+      if (ret.integrationId) {
+        ret.integrationId = String(ret.integrationId);
+      }
       delete ret._id;
       return ret;
     },
@@ -34,9 +37,12 @@ export class Notification {
   @Prop({ type: Types.ObjectId, ref: 'AlertEvent', required: true })
   alertEventId!: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'NotificationIntegration', default: null })
+  integrationId!: Types.ObjectId | null;
+
   @Prop({
     type: String,
-    enum: ['in_app', 'email'],
+    enum: ['in_app', 'email', 'slack', 'discord', 'webhook'],
     required: true,
   })
   channel!: NotificationChannel;
@@ -51,6 +57,13 @@ export class Notification {
     default: 'warning',
   })
   severity!: AlertSeverity;
+
+  @Prop({
+    type: String,
+    enum: ['low', 'medium', 'high', 'critical'],
+    default: null,
+  })
+  priority!: 'low' | 'medium' | 'high' | 'critical' | null;
 
   @Prop({ required: true, trim: true, maxlength: 240 })
   title!: string;
@@ -75,6 +88,12 @@ export class Notification {
   @Prop({ type: String, default: null, maxlength: 1024 })
   lastError!: string | null;
 
+  @Prop({ type: Number, default: null })
+  responseStatus!: number | null;
+
+  @Prop({ type: String, default: null, maxlength: 160 })
+  idempotencyKey!: string | null;
+
   @Prop({ type: Date, default: null })
   readAt!: Date | null;
 
@@ -96,3 +115,4 @@ NotificationSchema.index(
 NotificationSchema.index({ ownerId: 1, channel: 1, readAt: 1, createdAt: -1 });
 NotificationSchema.index({ projectId: 1, createdAt: -1 });
 NotificationSchema.index({ status: 1, nextRetryAt: 1 });
+NotificationSchema.index({ integrationId: 1, createdAt: -1 });

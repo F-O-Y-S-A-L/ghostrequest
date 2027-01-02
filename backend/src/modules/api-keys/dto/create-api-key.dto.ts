@@ -1,5 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  API_KEY_ENVIRONMENTS,
+  type ApiKeyEnvironment,
+} from '../schemas/api-key.schema.js';
 
 export class CreateApiKeyDto {
   @ApiPropertyOptional({
@@ -12,4 +16,14 @@ export class CreateApiKeyDto {
   @MinLength(2)
   @MaxLength(100)
   name?: string;
+
+  @ApiPropertyOptional({
+    enum: API_KEY_ENVIRONMENTS,
+    example: 'production',
+    description:
+      'Optional deployment environment bound to this key. When set, ingested telemetry is attributed to this environment.',
+  })
+  @IsOptional()
+  @IsIn(API_KEY_ENVIRONMENTS)
+  environment?: ApiKeyEnvironment;
 }

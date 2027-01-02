@@ -1,7 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { GlobalSearchModal } from './components/dashboard/GlobalSearchModal';
 import { ToastStack } from './components/ui/Toast';
 import { PREVIEW_TRACES } from './data/previewData';
 import { useAuth } from './hooks/useAuth';
+import { useDashboardRefresh } from './hooks/useDashboardRefresh';
 import { useRouter } from './hooks/useRouter';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
 import { AppLayout } from './layouts/AppLayout';
@@ -17,9 +19,11 @@ import {
   tracesApi,
   type BackendApiKey,
   type BackendProject,
+  type LiveActivityEvent,
   type ProjectTraceStatsResponse,
 } from './services/apiClient';
 import type { ApiKey, Project, TraceTimeRange } from './types';
+import { mergeActivityEvents, resolveDateRangeBounds } from './utils/format';
 
 const AlertsPage = lazy(() =>
   import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })),
@@ -42,8 +46,50 @@ const ErrorsPage = lazy(() =>
 const FeedbackPage = lazy(() =>
   import('./pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })),
 );
+const IssueDetailsPage = lazy(() =>
+  import('./pages/IssueDetailsPage').then((m) => ({ default: m.IssueDetailsPage })),
+);
+const IssuesPage = lazy(() =>
+  import('./pages/IssuesPage').then((m) => ({ default: m.IssuesPage })),
+);
 const LandingPage = lazy(() =>
   import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
+const LogsPage = lazy(() =>
+  import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
+);
+const MonitoringPage = lazy(() =>
+  import('./pages/MonitoringPage').then((m) => ({ default: m.MonitoringPage })),
+);
+const IncidentsPage = lazy(() =>
+  import('./pages/IncidentsPage').then((m) => ({ default: m.IncidentsPage })),
+);
+const OperationsPage = lazy(() =>
+  import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })),
+);
+const ReleasesPage = lazy(() =>
+  import('./pages/ReleasesPage').then((m) => ({ default: m.ReleasesPage })),
+);
+const ServiceMapPage = lazy(() =>
+  import('./pages/ServiceMapPage').then((m) => ({ default: m.ServiceMapPage })),
+);
+const TeamPage = lazy(() =>
+  import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })),
+);
+const SyntheticsPage = lazy(() =>
+  import('./pages/SyntheticsPage').then((m) => ({ default: m.SyntheticsPage })),
+);
+const SlosPage = lazy(() =>
+  import('./pages/SlosPage').then((m) => ({ default: m.SlosPage })),
+);
+const CostPage = lazy(() =>
+  import('./pages/CostPage').then((m) => ({ default: m.CostPage })),
+);
+const DashboardsPage = lazy(() =>
+  import('./pages/DashboardsPage').then((m) => ({ default: m.DashboardsPage })),
+);
+const SecurityPage = lazy(() =>
+  import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })),
 );
 const ForgotPasswordPage = lazy(() =>
   import('./pages/auth/ForgotPasswordPage').then((m) => ({
@@ -93,7 +139,7 @@ const TraceExplorerPage = lazy(() =>
 function RouteLoadingFallback() {
   return (
     <div
-      className="flex min-h-[240px] w-full items-center justify-center bg-canvas text-xs text-ink-muted"
+      className="flex min-h-60 w-full items-center justify-center bg-canvas text-xs text-ink-muted"
       role="status"
       aria-live="polite"
     >
@@ -108,10 +154,12 @@ function toUiProject(project: BackendProject): Project {
     name: project.name,
     slug: project.slug,
     description: project.description,
-    framework: 'NestJS',
-    runtimeVersion: 'Node.js 22',
+    framework: 'OpenTelemetry',
+    runtimeVersion: '',
     createdAt: project.createdAt,
-    environments: ['production', 'staging', 'development'],
+    environments: (project.environments && project.environments.length > 0
+      ? project.environments
+      : ['production', 'staging', 'development']) as Project['environments'],
     retentionDays: project.traceRetentionDays ?? 30,
     traceRetentionDays: project.traceRetentionDays ?? null,
     sampleRatePercent: 100,
@@ -124,7 +172,7 @@ function toUiApiKey(key: BackendApiKey): ApiKey {
     id: key.id,
     projectId: key.projectId,
     name: key.name,
-    environment: 'production',
+    environment: key.environment,
     prefix: key.prefix,
     lastFour: key.lastFour,
     status: key.status,
@@ -150,13 +198,21 @@ export default function App() {
 
   const [selectedEnvironment, setSelectedEnvironment] = useState<string>('all');
   const [statsRange, setStatsRange] = useState<TraceTimeRange>('7d');
+  const [customFrom, setCustomFrom] = useState<string>('');
+  const [customTo, setCustomTo] = useState<string>('');
   const [projectStats, setProjectStats] = useState<ProjectTraceStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
 
+  const [activityEvents, setActivityEvents] = useState<LiveActivityEvent[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
   const projectsReqRef = useRef(0);
   const keysReqRef = useRef(0);
   const statsReqRef = useRef(0);
+  const activityReqRef = useRef(0);
 
   const loadProjects = useCallback(async () => {
     const reqId = ++projectsReqRef.current;
@@ -222,20 +278,15 @@ export default function App() {
       setStatsLoading(false);
       return;
     }
-    const windowMs: Record<TraceTimeRange, number> = {
-      '1h': 60 * 60_000,
-      '24h': 24 * 60 * 60_000,
-      '7d': 7 * 24 * 60 * 60_000,
-      '30d': 30 * 24 * 60 * 60_000,
-    };
+    const { from, to } = resolveDateRangeBounds(statsRange, customFrom, customTo);
     setStatsLoading(true);
     setStatsError(null);
     try {
-      const from = new Date(Date.now() - windowMs[statsRange]).toISOString();
       const stats = await tracesApi.stats({
         projectId: selectedBackendProjectId,
         environment: selectedEnvironment === 'all' ? undefined : selectedEnvironment,
         from,
+        to,
       });
       if (reqId !== statsReqRef.current) return;
       setProjectStats(stats);
@@ -249,7 +300,82 @@ export default function App() {
         setStatsLoading(false);
       }
     }
-  }, [auth.isAuthenticated, selectedBackendProjectId, selectedEnvironment, statsRange]);
+  }, [
+    auth.isAuthenticated,
+    selectedBackendProjectId,
+    selectedEnvironment,
+    statsRange,
+    customFrom,
+    customTo,
+  ]);
+
+  const loadActivity = useCallback(async () => {
+    const reqId = ++activityReqRef.current;
+    if (!auth.isAuthenticated || !selectedBackendProjectId) {
+      setActivityEvents([]);
+      setActivityError(null);
+      setActivityLoading(false);
+      return;
+    }
+    const { from, to } = resolveDateRangeBounds(statsRange, customFrom, customTo);
+    setActivityLoading(true);
+    setActivityError(null);
+    try {
+      const items = await tracesApi.activity({
+        projectId: selectedBackendProjectId,
+        environment: selectedEnvironment === 'all' ? undefined : selectedEnvironment,
+        from,
+        to,
+        limit: 40,
+      });
+      if (reqId !== activityReqRef.current) return;
+      setActivityEvents(items);
+    } catch (err) {
+      if (reqId !== activityReqRef.current) return;
+      setActivityError(
+        err instanceof ApiClientError ? err.message : 'Unable to load activity feed.',
+      );
+    } finally {
+      if (reqId === activityReqRef.current) {
+        setActivityLoading(false);
+      }
+    }
+  }, [
+    auth.isAuthenticated,
+    selectedBackendProjectId,
+    selectedEnvironment,
+    statsRange,
+    customFrom,
+    customTo,
+  ]);
+
+  const syncDashboard = useCallback(async () => {
+    await Promise.all([loadStats(), loadActivity()]);
+  }, [loadStats, loadActivity]);
+
+  const handleIncomingActivity = useCallback((event: LiveActivityEvent) => {
+    setActivityEvents((prev) => mergeActivityEvents(prev, [event], 50));
+  }, []);
+
+  const refreshState = useDashboardRefresh({
+    enabled: auth.isAuthenticated && route.pattern === '/overview',
+    projectId: selectedBackendProjectId,
+    environment: selectedEnvironment,
+    mode: workspace.preferences.refreshMode,
+    onSync: syncDashboard,
+    onActivityEvent: handleIncomingActivity,
+  });
+
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
 
   useEffect(() => {
     void loadProjects();
@@ -262,6 +388,10 @@ export default function App() {
   useEffect(() => {
     void loadStats();
   }, [loadStats]);
+
+  useEffect(() => {
+    void loadActivity();
+  }, [loadActivity]);
 
   useEffect(() => {
     if (!auth.isAuthenticated) return;
@@ -325,8 +455,12 @@ export default function App() {
     workspace.notify('Project archived', 'Soft-deleted and hidden from active projects.');
   };
 
-  const handleGenerateBackendKey = async (projectId: string, name?: string) => {
-    const created = await apiKeysApi.generate(projectId, { name });
+  const handleGenerateBackendKey = async (
+    projectId: string,
+    name?: string,
+    environment?: 'development' | 'staging' | 'production',
+  ) => {
+    const created = await apiKeysApi.generate(projectId, { name, environment });
     setBackendKeys((prev) => [created.apiKey, ...prev]);
     workspace.notify('API key created', 'Copy it now. Full key is shown only once.', 'success');
     return created;
@@ -336,6 +470,20 @@ export default function App() {
     const revoked = await apiKeysApi.revoke(projectId, keyId);
     setBackendKeys((prev) => prev.map((k) => (k.id === keyId ? revoked : k)));
     workspace.notify('API key revoked', 'The key is now permanently invalid.');
+  };
+
+  const handleRotateBackendKey = async (projectId: string, keyId: string) => {
+    const res = await apiKeysApi.rotate(projectId, keyId);
+    setBackendKeys((prev) => [
+      res.newKey.apiKey,
+      ...prev.map((k) => (k.id === keyId ? res.revokedKey : k)),
+    ]);
+    workspace.notify(
+      'API key rotated',
+      'Copy the replacement key now. The previous key has been revoked.',
+      'success',
+    );
+    return res;
   };
 
   const handlePermanentDeleteProject = async (projectId: string) => {
@@ -556,7 +704,7 @@ export default function App() {
           onNavigate={navigate}
           activePage="docs"
         />
-        <main className="flex-1 mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+        <main className="flex-1 mx-auto w-full max-w-300 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
           <Suspense fallback={<RouteLoadingFallback />}>
             <DocsPage initialSection={docSection} onNavigate={navigate} />
           </Suspense>
@@ -597,10 +745,38 @@ export default function App() {
         return ['Workspace', 'Errors'];
       case '/errors/:id':
         return ['Errors', route.params.id ? route.params.id.slice(0, 10) : 'Details'];
+      case '/issues':
+        return ['Workspace', 'Issues'];
+      case '/issues/:id':
+        return ['Issues', route.params.id ? route.params.id.slice(0, 10) : 'Details'];
+      case '/logs':
+        return ['Workspace', 'Logs'];
+      case '/monitoring':
+        return ['Workspace', 'Monitoring'];
+      case '/service-map':
+        return ['Workspace', 'Service Map'];
       case '/analytics':
         return ['Workspace', 'Analytics'];
+      case '/operations':
+        return ['Workspace', 'Operations'];
       case '/alerts':
         return ['Workspace', 'Alerts'];
+      case '/incidents':
+        return ['Workspace', 'Incidents'];
+      case '/releases':
+        return ['Workspace', 'Releases'];
+      case '/synthetics':
+        return ['Workspace', 'Synthetics'];
+      case '/slos':
+        return ['Workspace', 'SLOs'];
+      case '/costs':
+        return ['Workspace', 'Cost Intelligence'];
+      case '/dashboards':
+        return ['Workspace', 'Custom Dashboards'];
+      case '/security':
+        return ['Workspace', 'Security'];
+      case '/team':
+        return ['Workspace', 'Team'];
       case '/onboarding':
         return ['Workspace', 'Onboarding'];
       case '/docs':
@@ -627,6 +803,7 @@ export default function App() {
       case '/traces':
         return (
           <TraceExplorerPage
+            key={route.query.serviceName || 'all-services'}
             isAuthenticated={auth.isAuthenticated}
             activeProject={uiActiveProject}
             activeEnvironment={
@@ -641,6 +818,7 @@ export default function App() {
                 ...(projectStats?.environments ?? []),
               ]),
             )}
+            initialServiceName={route.query.serviceName}
             previewTraces={workspace.visibleTraces}
             density={workspace.preferences.density}
             timezone={workspace.preferences.timezone}
@@ -654,8 +832,9 @@ export default function App() {
 
       case '/traces/:id': {
         const rawTraceId = decodeURIComponent(route.params.id ?? '');
-        const match =
-          PREVIEW_TRACES.find((t) => t.id === rawTraceId) ?? null;
+        const match = auth.isAuthenticated
+          ? null
+          : PREVIEW_TRACES.find((t) => t.id === rawTraceId) ?? null;
         return (
           <TraceDetailsPage
             key={`${selectedBackendProjectId}-${rawTraceId}`}
@@ -695,6 +874,73 @@ export default function App() {
           />
         );
 
+      case '/issues':
+        return (
+          <IssuesPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/issues/:id':
+        return (
+          <IssueDetailsPage
+            key={`${selectedBackendProjectId}-${route.params.id ?? ''}`}
+            isAuthenticated={auth.isAuthenticated}
+            projectId={selectedBackendProjectId}
+            issueId={decodeURIComponent(route.params.id ?? '')}
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/logs':
+        return (
+          <LogsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            initialTraceId={route.query.traceId}
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/monitoring':
+        return (
+          <MonitoringPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/service-map':
+        return (
+          <ServiceMapPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
       case '/analytics':
         return (
           <AnalyticsPage
@@ -708,11 +954,120 @@ export default function App() {
           />
         );
 
+      case '/operations':
+        return (
+          <OperationsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
       case '/alerts':
         return (
           <AlertsPage
             isAuthenticated={auth.isAuthenticated}
             activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/incidents':
+        return (
+          <IncidentsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            initialIncidentId={route.query.id}
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/releases':
+        return (
+          <ReleasesPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            activeEnvironment={
+              auth.isAuthenticated ? selectedEnvironment : workspace.activeEnvironment
+            }
+            initialReleaseId={route.query.id}
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/synthetics':
+        return (
+          <SyntheticsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/slos':
+        return (
+          <SlosPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/costs':
+        return (
+          <CostPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/dashboards':
+        return (
+          <DashboardsPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/security':
+        return (
+          <SecurityPage
+            isAuthenticated={auth.isAuthenticated}
+            activeProject={uiActiveProject}
+            timezone={workspace.preferences.timezone}
+            onNotify={workspace.notify}
+            onNavigate={navigate}
+          />
+        );
+
+      case '/team':
+        return (
+          <TeamPage
+            isAuthenticated={auth.isAuthenticated}
             timezone={workspace.preferences.timezone}
             onNotify={workspace.notify}
             onNavigate={navigate}
@@ -774,6 +1129,7 @@ export default function App() {
             activeProject={activeBackendProject}
             keys={backendKeys}
             onGenerateKey={handleGenerateBackendKey}
+            onRotateKey={handleRotateBackendKey}
             onRevokeKey={handleRevokeBackendKey}
             onRetry={() => void loadKeys()}
             onNavigate={navigate}
@@ -854,8 +1210,25 @@ export default function App() {
             statsLoading={statsLoading}
             statsError={statsError}
             statsRange={statsRange}
-            onChangeStatsRange={setStatsRange}
-            onRetryStats={() => void loadStats()}
+            customFrom={customFrom}
+            customTo={customTo}
+            onChangeStatsRange={(nextRange, nextFrom, nextTo) => {
+              setStatsRange(nextRange);
+              if (nextRange === 'custom') {
+                if (nextFrom) setCustomFrom(nextFrom);
+                if (nextTo) setCustomTo(nextTo);
+              }
+            }}
+            refreshMode={workspace.preferences.refreshMode}
+            onChangeRefreshMode={(mode) =>
+              workspace.updatePreferences({ refreshMode: mode })
+            }
+            connectionState={refreshState.connectionState}
+            lastSyncedAt={refreshState.lastSyncedAt}
+            activityEvents={activityEvents}
+            activityLoading={activityLoading}
+            activityError={activityError}
+            onRetryStats={() => void refreshState.triggerSync()}
             previewTraces={workspace.visibleTraces}
             onboardingSteps={workspace.onboardingSteps}
             preferences={workspace.preferences}
@@ -905,12 +1278,22 @@ export default function App() {
             theme: workspace.preferences.theme === 'dark' ? 'light' : 'dark',
           })
         }
+        onOpenSearch={() => setSearchOpen(true)}
         fullBleed={isFullBleedRoute}
       >
         <Suspense fallback={<RouteLoadingFallback />}>
           {renderPage()}
         </Suspense>
       </AppLayout>
+      <GlobalSearchModal
+        open={searchOpen}
+        isAuthenticated={auth.isAuthenticated}
+        projectId={selectedBackendProjectId}
+        environment={selectedEnvironment}
+        timezone={workspace.preferences.timezone}
+        onClose={() => setSearchOpen(false)}
+        onNavigate={navigate}
+      />
       <ToastStack toasts={workspace.toasts} onDismiss={workspace.dismissToast} />
     </>
   );

@@ -6,16 +6,24 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ActivityChart } from '../components/charts/ActivityChart';
+import { DateRangePicker } from '../components/dashboard/DateRangePicker';
+import { LiveActivityFeed } from '../components/dashboard/LiveActivityFeed';
+import { ServiceHealthOverview } from '../components/dashboard/ServiceHealthOverview';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { MethodText, StatusText } from '../components/ui/HttpText';
 import { PageHeader } from '../components/ui/PageHeader';
-import { SegmentedTabs } from '../components/ui/SegmentedTabs';
+import { RelativeTime } from '../components/ui/RelativeTime';
 import { SkeletonRows } from '../components/ui/Skeleton';
 import { PREVIEW_ACTIVITY_24H } from '../data/previewData';
-import type { ProjectTraceStatsResponse } from '../services/apiClient';
+import type { RefreshConnectionState } from '../hooks/useDashboardRefresh';
 import type {
+  LiveActivityEvent,
+  ProjectTraceStatsResponse,
+} from '../services/apiClient';
+import type {
+  DashboardRefreshMode,
   HttpMethod,
   OnboardingStepState,
   Project,
@@ -24,7 +32,7 @@ import type {
   UserProfile,
   WorkspacePreferences,
 } from '../types';
-import { cn, formatDuration, formatRelativeTime } from '../utils/format';
+import { cn, formatDuration } from '../utils/format';
 
 interface OverviewPageProps {
   isAuthenticated: boolean;
@@ -37,7 +45,20 @@ interface OverviewPageProps {
   statsLoading: boolean;
   statsError: string | null;
   statsRange: TraceTimeRange;
-  onChangeStatsRange: (range: TraceTimeRange) => void;
+  customFrom: string;
+  customTo: string;
+  onChangeStatsRange: (
+    range: TraceTimeRange,
+    nextCustomFrom?: string,
+    nextCustomTo?: string,
+  ) => void;
+  refreshMode: DashboardRefreshMode;
+  onChangeRefreshMode: (mode: DashboardRefreshMode) => void;
+  connectionState: RefreshConnectionState;
+  lastSyncedAt: string | null;
+  activityEvents: LiveActivityEvent[];
+  activityLoading: boolean;
+  activityError: string | null;
   onRetryStats: () => void;
   previewTraces: Trace[];
   onboardingSteps: OnboardingStepState[];
@@ -47,10 +68,13 @@ interface OverviewPageProps {
 }
 
 const RANGE_LABELS: Record<TraceTimeRange, string> = {
+  '5m': 'Last 5 minutes',
+  '15m': 'Last 15 minutes',
   '1h': 'Last hour',
   '24h': 'Last 24 hours',
   '7d': 'Last 7 days',
   '30d': 'Last 30 days',
+  custom: 'Custom range',
 };
 
 export function OverviewPage({
@@ -64,7 +88,16 @@ export function OverviewPage({
   statsLoading,
   statsError,
   statsRange,
+  customFrom,
+  customTo,
   onChangeStatsRange,
+  refreshMode,
+  onChangeRefreshMode,
+  connectionState,
+  lastSyncedAt,
+  activityEvents,
+  activityLoading,
+  activityError,
   onRetryStats,
   previewTraces,
   onboardingSteps,
@@ -145,18 +178,29 @@ export function OverviewPage({
           <>
             {isAuthenticated ? (
               <>
-                <SegmentedTabs
-                  ariaLabel="Overview date range"
-                  size="sm"
+                <DateRangePicker
                   value={statsRange}
+                  customFrom={customFrom}
+                  customTo={customTo}
                   onChange={onChangeStatsRange}
-                  options={[
-                    { id: '1h', label: '1h' },
-                    { id: '24h', label: '24h' },
-                    { id: '7d', label: '7d' },
-                    { id: '30d', label: '30d' },
-                  ]}
                 />
+                <label htmlFor="overview-refresh-mode" className="sr-only">
+                  Automatic refresh interval
+                </label>
+                <select
+                  id="overview-refresh-mode"
+                  value={refreshMode}
+                  onChange={(e) =>
+                    onChangeRefreshMode(e.target.value as DashboardRefreshMode)
+                  }
+                  className="h-8 rounded-md border border-line bg-surface px-2.5 text-[12px] font-medium text-ink-secondary hover:border-line-strong hover:text-ink focus:border-accent focus:outline-none cursor-pointer"
+                >
+                  <option value="realtime">Live (SSE)</option>
+                  <option value="10s">Every 10s</option>
+                  <option value="30s">Every 30s</option>
+                  <option value="60s">Every 1m</option>
+                  <option value="off">Manual</option>
+                </select>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -362,15 +406,33 @@ export function OverviewPage({
                   <h2 className="text-[15px] font-semibold text-ink">
                     Request and error volume
                   </h2>
-                  <span className="text-[12.5px] text-ink-muted font-mono tabular-nums">
-                    {RANGE_LABELS[statsRange]}
-                  </span>
+                  <div className="flex items-center gap-3 text-[12px] text-ink-muted font-mono tabular-nums">
+                    {lastSyncedAt && (
+                      <span>
+                        Updated{' '}
+                        <RelativeTime
+                          iso={lastSyncedAt}
+                          timezone={preferences.timezone}
+                        />
+                      </span>
+                    )}
+                    <span>{RANGE_LABELS[statsRange]}</span>
+                  </div>
                 </div>
                 <div className="rounded-md border border-line bg-surface p-5">
                   <ActivityChart data={chartData} series="combined" height={220} />
                 </div>
               </section>
             )}
+
+            {/* Service health overview from real backend aggregations */}
+            <ServiceHealthOverview
+              services={stats?.serviceHealth ?? []}
+              timezone={preferences.timezone}
+              onSelectService={(serviceName) =>
+                onNavigate(`/traces?serviceName=${encodeURIComponent(serviceName)}`)
+              }
+            />
           </div>
         )
       ) : showPreview ? (
@@ -545,7 +607,10 @@ export function OverviewPage({
                             </div>
                           </td>
                           <td className="py-3 pl-3 text-right font-mono text-[12px] text-ink-muted tabular-nums whitespace-nowrap">
-                            {formatRelativeTime(trace.startedAt)}
+                            <RelativeTime
+                              iso={trace.startedAt}
+                              timezone={preferences.timezone}
+                            />
                           </td>
                         </tr>
                       );
@@ -591,6 +656,17 @@ export function OverviewPage({
         </div>
 
         <aside className="lg:col-span-4 space-y-8 min-w-0">
+          {isAuthenticated && activeProject && (
+            <LiveActivityFeed
+              events={activityEvents}
+              loading={activityLoading}
+              error={activityError}
+              connectionState={connectionState}
+              timezone={preferences.timezone}
+              onNavigate={onNavigate}
+            />
+          )}
+
           {isAuthenticated && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -624,7 +700,11 @@ export function OverviewPage({
                             {trace.operationName}
                           </p>
                           <p className="mt-0.5 text-[12px] text-ink-muted truncate">
-                            {trace.serviceName} · {trace.errorCount} {trace.errorCount === 1 ? 'error' : 'errors'}
+                            {trace.serviceName} · {trace.errorCount} {trace.errorCount === 1 ? 'error' : 'errors'} ·{' '}
+                            <RelativeTime
+                              iso={trace.startedAt}
+                              timezone={preferences.timezone}
+                            />
                           </p>
                         </div>
                         <span className="font-mono text-[12.5px] text-status-err tabular-nums shrink-0">

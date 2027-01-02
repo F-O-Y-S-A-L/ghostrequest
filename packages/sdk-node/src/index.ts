@@ -1,6 +1,16 @@
-export { GhostRequest } from './client';
-export { DEFAULT_ENDPOINT, INGEST_PATH, resolveIngestUrl } from './config';
-export { GhostRequestConfigError } from './utils/validation';
+export {
+  GhostRequest,
+  formatTraceparent,
+  parseTraceparentHeader,
+} from './client.js';
+export {
+  DEFAULT_ENDPOINT,
+  INGEST_PATH,
+  INGEST_LOGS_PATH,
+  resolveIngestUrl,
+  resolveIngestLogsUrl,
+} from './config.js';
+export { GhostRequestConfigError } from './utils/validation.js';
 export {
   ghostExpressMiddleware,
   ghostExpressErrorMiddleware,
@@ -8,7 +18,19 @@ export {
   type ExpressLikeResponse,
   type ExpressNextFunction,
   type ExpressMiddlewareOptions,
-} from './middleware/express';
+} from './middleware/express.js';
+export {
+  registerGhostFastifyHooks,
+  type FastifyLikeRequest,
+  type FastifyLikeReply,
+  type FastifyLikeInstance,
+  type FastifyHookOptions,
+} from './middleware/fastify.js';
+export {
+  withGhostRequestRoute,
+  type FetchRouteHandler,
+  type FetchRouteOptions,
+} from './middleware/fetch.js';
 export {
   createGhostNestMiddleware,
   GhostRequestNestInterceptor,
@@ -19,7 +41,7 @@ export {
   type NestCallHandlerLike,
   type NestObservableLike,
   type NestInterceptorOptions,
-} from './integrations/nestjs';
+} from './integrations/nestjs.js';
 export type {
   TelemetrySchemaVersion,
   TelemetryEventType,
@@ -32,8 +54,15 @@ export type {
   TraceContext,
   TraceOptions,
   CaptureErrorOptions,
+  StructuredLogLevel,
+  StructuredLogEntry,
+  LogOptions,
+  DbQueryOptions,
+  CacheOpOptions,
+  MessagingOptions,
+  HttpCallOptions,
   SpanHandle,
   RedactionConfig,
   GhostRequestConfig,
   TransportStats,
-} from './types';
+} from './types.js';

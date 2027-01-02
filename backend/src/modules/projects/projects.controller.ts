@@ -49,12 +49,18 @@ export class ProjectsController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List projects owned by the current user' })
+  @ApiOperation({ summary: 'List projects accessible to the current user' })
   list(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListProjectsQueryDto,
   ) {
     return this.projectsService.list(user.sub, query);
+  }
+
+  @Get('summary')
+  @ApiOperation({ summary: 'Get real health and usage summaries across accessible projects' })
+  summary(@CurrentUser() user: AuthenticatedUser) {
+    return this.projectsService.getSummaries(user.sub);
   }
 
   @Get(':id')

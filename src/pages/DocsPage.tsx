@@ -8,6 +8,7 @@ import { SegmentedTabs } from '../components/ui/SegmentedTabs';
 export type DocSection =
   | 'getting-started'
   | 'sdk'
+  | 'multi-language'
   | 'investigation'
   | 'api'
   | 'privacy'
@@ -21,6 +22,7 @@ interface DocsPageProps {
 const SECTIONS: Array<{ id: DocSection; label: string }> = [
   { id: 'getting-started', label: 'Getting started' },
   { id: 'sdk', label: 'Node.js SDK' },
+  { id: 'multi-language', label: 'Multi-language & OTel' },
   { id: 'investigation', label: 'Investigation' },
   { id: 'api', label: 'Platform API' },
   { id: 'privacy', label: 'Privacy & limits' },
@@ -74,7 +76,21 @@ const SEARCH_INDEX: Array<{
     sectionLabel: 'Node.js SDK',
     title: 'Graceful shutdown & error capture',
     summary: 'Drain buffered telemetry on SIGTERM/SIGINT and call ghost.captureError().',
-    keywords: 'shutdown flush sigterm captureError sampleRate',
+    keywords: 'shutdown flush sigterm captureError sampleRate fastify nextjs',
+  },
+  {
+    section: 'multi-language',
+    sectionLabel: 'Multi-language & OTel',
+    title: 'Language & framework support matrix',
+    summary: 'Honest native SDK vs external OpenTelemetry coverage for Python, Go, Java, .NET, PHP, Ruby, Rust, Kotlin, Scala, Elixir.',
+    keywords: 'python django flask fastapi go gin echo fiber java spring boot dotnet php laravel ruby rails rust axum actix otel collector protobuf grpc 415',
+  },
+  {
+    section: 'multi-language',
+    sectionLabel: 'Multi-language & OTel',
+    title: 'OTLP/HTTP JSON & OpenTelemetry Collector',
+    summary: 'Direct OTLP/HTTP JSON ingestion, W3C traceparent propagation, and Collector config for gRPC/Protobuf.',
+    keywords: 'otlp json protobuf grpc collector kubernetes docker traceparent',
   },
   {
     section: 'investigation',
@@ -201,7 +217,7 @@ export function DocsPage({ initialSection, onNavigate }: DocsPageProps) {
       </div>
 
       <div className="overflow-x-auto pb-1">
-        <SegmentedTabs<DocSection>
+        <SegmentedTabs
           ariaLabel="Documentation sections"
           value={section}
           onChange={setSection}
@@ -224,23 +240,22 @@ export function DocsPage({ initialSection, onNavigate }: DocsPageProps) {
               <div className="rounded-md border border-line bg-canvas p-3.5 space-y-1">
                 <p className="text-[12.5px] font-semibold text-ink">Included in this beta</p>
                 <ul className="space-y-1 text-[12.5px] text-ink-secondary list-disc list-inside">
-                  <li>Express &amp; NestJS HTTP request capture</li>
-                  <li>Manual nested spans via <code className="font-mono text-ink">ghost.trace()</code></li>
-                  <li>Trace Explorer &amp; parent-child timeline</li>
-                  <li>Fingerprinted error grouping &amp; lifecycle</li>
+                  <li>Express, NestJS, Fastify &amp; Next.js App Router (Node SDK)</li>
+                  <li>Python WSGI/ASGI native SDK (<code className="font-mono text-ink">ghost-request</code>)</li>
+                  <li>OTLP/HTTP JSON ingestion &amp; W3C <code className="font-mono text-ink">traceparent</code></li>
+                  <li>Multi-language Service Map discovery &amp; timeline</li>
+                  <li>Fingerprinted error grouping &amp; alert rules</li>
                   <li>MongoDB <code className="font-mono text-ink">$percentile</code> latency analytics</li>
-                  <li>MongoDB-backed alert rules &amp; in-app/SMTP alerts</li>
                 </ul>
               </div>
               <div className="rounded-md border border-line bg-canvas p-3.5 space-y-1">
-                <p className="text-[12.5px] font-semibold text-ink">Current beta limitations</p>
+                <p className="text-[12.5px] font-semibold text-ink">Current limitations</p>
                 <ul className="space-y-1 text-[12.5px] text-ink-secondary list-disc list-inside">
-                  <li>No automatic database or HTTP client monkey-patching</li>
+                  <li>Go, Java, .NET, PHP SDKs &amp; Ruby/Rust/Kotlin/Scala/Elixir apps are CI-pending (not yet runtime-verified here)</li>
+                  <li>Direct Protobuf/gRPC OTLP returns <code className="font-mono text-ink">415</code> (use Collector)</li>
+                  <li>Browser RUM (<code className="font-mono text-ink">@ghost-request/web</code>) exports via Collector (no API keys in browser)</li>
                   <li>At-least-once HTTP delivery (not exactly-once)</li>
-                  <li>Single-service Node.js traces (no W3C distributed context)</li>
                   <li>In-memory rate limits &amp; metrics per API instance</li>
-                  <li>No AI root-cause analysis or trace replay</li>
-                  <li>No billing or paid plan tiers</li>
                 </ul>
               </div>
             </div>
@@ -273,20 +288,25 @@ export function DocsPage({ initialSection, onNavigate }: DocsPageProps) {
           <section className="rounded-lg border border-line bg-surface p-5 sm:p-6 space-y-3">
             <h2 className="text-[16px] font-semibold text-ink">Installation (Node.js &gt;= 18.17)</h2>
             <p>
-              The SDK has zero runtime dependencies and ships dual ESM + CommonJS exports plus
-              TypeScript declarations. During beta (prior to npm publication), install from the
-              workspace or packed tarball.
+              The SDK has zero runtime dependencies, ships as <strong className="text-ink">ESM-only</strong>{' '}
+              (<code className="font-mono text-ink">&quot;type&quot;: &quot;module&quot;</code>) with
+              TypeScript declarations, and provides subpath exports for{' '}
+              <code className="font-mono text-ink">./express</code>,{' '}
+              <code className="font-mono text-ink">./fastify</code>,{' '}
+              <code className="font-mono text-ink">./fetch</code>, and{' '}
+              <code className="font-mono text-ink">./nestjs</code>. During beta (prior to npm
+              publication), install from the workspace or packed tarball.
             </p>
             <CodeBlock
               label="Terminal"
               language="bash"
               code={`# Once published to npm:
-npm install @ghost-request/node
+npm install @ghost-request/node@beta
 
 # Local beta tarball:
 npm --prefix packages/sdk-node run build
-npm pack ./packages/sdk-node
-npm install ./ghost-request-node-0.1.0.tgz`}
+npm --prefix packages/sdk-node pack
+npm install ./packages/sdk-node/ghost-request-node-0.1.0-beta.1.tgz`}
             />
           </section>
 
@@ -344,8 +364,8 @@ app.use(ghostExpressErrorMiddleware(ghost));`}
               label="src/app.module.ts"
               language="typescript"
               code={`import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { GhostRequest } from '@ghost-request/node';
 import {
-  GhostRequest,
   GhostRequestLifecycle,
   GhostRequestNestInterceptor,
   createGhostNestMiddleware,
@@ -389,6 +409,78 @@ export class AppModule implements NestModule {
 // Standalone error capture:
 ghost.captureError(err, { operationName: 'webhook.dispatch' });`}
             />
+          </section>
+        </div>
+      )}
+
+      {section === 'multi-language' && (
+        <div className="space-y-5 text-[13.5px] leading-relaxed text-ink-secondary">
+          <section className="rounded-lg border border-line bg-surface p-5 sm:p-6 space-y-3">
+            <h2 className="text-[16px] font-semibold text-ink">Language &amp; framework compatibility</h2>
+            <p>
+              Ghost Request ingests standards-compliant <strong className="text-ink">OTLP/HTTP JSON</strong>{' '}
+              directly (preserving <code className="font-mono text-ink">spanEvents</code>,{' '}
+              <code className="font-mono text-ink">spanLinks</code>, <code className="font-mono text-ink">statusMessage</code>,
+              and W3C <code className="font-mono text-ink">traceparent</code>) and supports Protobuf/gRPC via the
+              bundled Collector. Labels reflect real automated verification status.
+            </p>
+            <div className="overflow-x-auto rounded-md border border-line">
+              <table className="w-full text-left border-collapse text-[12.5px]">
+                <thead className="bg-canvas border-b border-line text-ink-muted">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Language</th>
+                    <th className="px-3 py-2 font-medium">Frameworks</th>
+                    <th className="px-3 py-2 font-medium">Verification status</th>
+                    <th className="px-3 py-2 font-medium">Recommended path</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {[
+                    ['JavaScript / TS', 'Node.js, Express, NestJS, Fastify, Next.js', 'Fully tested', '@ghost-request/node'],
+                    ['Browser (Web JS)', 'React, Vue, Angular', 'Fully tested', '@ghost-request/web → Collector'],
+                    ['Python', 'Django, Flask, FastAPI, Starlette', 'Fully tested', 'ghost-request (WSGI/ASGI)'],
+                    ['Go', 'Gin, Echo, Fiber, net/http', 'Collector compatible', 'packages/sdk-go (CI pending) / OTel Go'],
+                    ['Java', 'Spring Boot, Quarkus, Micronaut', 'Collector compatible', 'packages/sdk-java (CI pending) / javaagent'],
+                    ['C# / .NET', 'ASP.NET Core, Web API, Workers', 'Collector compatible', 'packages/sdk-dotnet (CI pending) / OTel .NET'],
+                    ['PHP', 'Laravel, Symfony, CodeIgniter', 'Collector compatible', 'packages/sdk-php (CI pending) / PECL OTel'],
+                    ['Ruby', 'Rails, Sinatra', 'Collector compatible', 'examples/otel/ruby (CI pending) → Collector'],
+                    ['Rust', 'Actix Web, Axum', 'Collector compatible', 'examples/otel/rust (CI pending) → OTLP/Collector'],
+                    ['Kotlin', 'Ktor, Spring Boot', 'Collector compatible', 'examples/otel/kotlin (CI pending) / javaagent'],
+                    ['Scala', 'Play Framework, Pekko', 'Collector compatible', 'examples/otel/scala (CI pending) / javaagent'],
+                    ['Elixir', 'Phoenix, Plug', 'Collector compatible', 'examples/otel/elixir (CI pending) → Collector'],
+                  ].map(([lang, fw, tier, path]) => (
+                    <tr key={lang}>
+                      <td className="px-3 py-2 font-medium text-ink whitespace-nowrap">{lang}</td>
+                      <td className="px-3 py-2">{fw}</td>
+                      <td className="px-3 py-2 font-mono text-ink whitespace-nowrap">{tier}</td>
+                      <td className="px-3 py-2 text-ink-muted">{path}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="rounded-lg border border-line bg-surface p-5 sm:p-6 space-y-3">
+            <h2 className="text-[16px] font-semibold text-ink">Canonical Service Map identity &amp; Collector</h2>
+            <CodeBlock
+              label=".env (OpenTelemetry standard)"
+              language="bash"
+              code={`OTEL_SERVICE_NAME=orders-api
+OTEL_RESOURCE_ATTRIBUTES=service.namespace=commerce,service.version=1.4.2,deployment.environment.name=production
+OTEL_EXPORTER_OTLP_ENDPOINT=https://ghostrequest-backend.vercel.app/api/v1/otel
+OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+OTEL_EXPORTER_OTLP_HEADERS=x-api-key=YOUR_PROJECT_API_KEY
+
+# Run local Collector to bridge OTLP gRPC (:4317) or Protobuf (:4318):
+docker compose -f docker-compose.otel.yml up`}
+            />
+            <p className="text-[12.5px] text-ink-muted">
+              Full configs &amp; troubleshooting live in{' '}
+              <code className="font-mono text-ink">docs/MULTI_LANGUAGE_INTEGRATIONS.md</code>,{' '}
+              <code className="font-mono text-ink">deploy/otel-collector/otel-collector-config.yaml</code>, and{' '}
+              <code className="font-mono text-ink">deploy/k8s/ghost-request-otel-collector.yaml</code>.
+            </p>
           </section>
         </div>
       )}
@@ -443,6 +535,8 @@ ghost.captureError(err, { operationName: 'webhook.dispatch' });`}
                     ['POST /api/v1/auth/account/request-deletion', 'JWT + CSRF', 'Schedule deletion (30-day grace period), revoke sessions & API keys'],
                     ['POST /api/v1/auth/account/cancel-deletion', 'Re-auth + CSRF', 'Cancel pending deletion within 30 days (API keys stay revoked)'],
                     ['POST /api/v1/ingest/events', 'x-api-key', 'Ingest single event or batch ({ events: [...] })'],
+                    ['POST /api/v1/otel/v1/traces|metrics|logs', 'x-api-key', 'OTLP/HTTP JSON ingestion (Protobuf/gRPC return 415)'],
+                    ['GET /api/v1/otel/capabilities', 'Public', 'Supported OTLP transports, native SDKs, and external OTel languages'],
                     ['GET /api/v1/traces', 'JWT', 'Search & filter traces by project, status, duration'],
                     ['GET /api/v1/errors', 'JWT', 'List fingerprinted error groups'],
                     ['GET /api/v1/analytics/overview', 'JWT', 'MongoDB $percentile latency & slow traces'],
@@ -514,6 +608,12 @@ ghost.captureError(err, { operationName: 'webhook.dispatch' });`}
                   Per-API-key request rate limit or per-project event quota was hit. The SDK honors <code className="font-mono text-ink">Retry-After</code> with jittered backoff; lower <code className="font-mono text-ink">sampleRate</code> or raise instance limits if needed.
                 </dd>
               </div>
+              <div>
+                <dt className="font-medium text-ink">415 Unsupported Media Type on OTLP endpoints</dt>
+                <dd className="mt-0.5 text-ink-secondary">
+                  Your OTel exporter sent <code className="font-mono text-ink">application/x-protobuf</code> or <code className="font-mono text-ink">application/grpc</code> directly. Set <code className="font-mono text-ink">OTEL_EXPORTER_OTLP_PROTOCOL=http/json</code> or send via the bundled OpenTelemetry Collector.
+                </dd>
+              </div>
             </dl>
           </section>
 
@@ -523,7 +623,12 @@ ghost.captureError(err, { operationName: 'webhook.dispatch' });`}
               <div>
                 <dt className="font-medium text-ink">Does Ghost Request capture database queries automatically?</dt>
                 <dd className="mt-0.5 text-ink-secondary">
-                  No. Wrap database calls, cache lookups, or outbound HTTP requests in <code className="font-mono text-ink">ghost.trace(name, fn, &#123; eventType: &apos;db.query&apos; &#125;)</code>.
+                  No. Wrap database calls, cache lookups, queue calls, or outbound HTTP requests in{' '}
+                  <code className="font-mono text-ink">ghost.traceDbQuery()</code>,{' '}
+                  <code className="font-mono text-ink">ghost.traceCacheOp()</code>,{' '}
+                  <code className="font-mono text-ink">ghost.traceMessaging()</code>,{' '}
+                  <code className="font-mono text-ink">ghost.traceHttpCall()</code>, or{' '}
+                  <code className="font-mono text-ink">ghost.trace(name, fn, &#123; eventType: &apos;db.query&apos; &#125;)</code>.
                 </dd>
               </div>
               <div>
@@ -547,7 +652,10 @@ ghost.captureError(err, { operationName: 'webhook.dispatch' });`}
               Full operational documentation lives in the repository alongside deployment configs:
             </p>
             <ul className="list-disc list-inside space-y-1.5 font-mono text-[12.5px] text-ink">
-              <li>docs/DEVELOPER_DOCS.md</li>
+              <li>README.md · docs/README.md</li>
+              <li>docs/getting-started/quickstart.md</li>
+              <li>docs/sdk-guides/ (nodejs, web, python, go, java, php, dotnet)</li>
+              <li>docs/MULTI_LANGUAGE_INTEGRATIONS.md</li>
               <li>docs/PRIVACY_AND_DATA.md</li>
               <li>docs/RELEASE_STRATEGY.md</li>
               <li>docs/BETA_TESTING.md</li>

@@ -76,6 +76,7 @@ describe('Telemetry integration security checks', () => {
       apiKeyId: apiKeyId.toString(),
       projectId: projectId.toString(),
       ownerId: ownerId.toString(),
+      environment: null,
     });
 
     // Revoked key

@@ -1,0 +1,90 @@
+name: Publish Python SDK to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target PyPI index'
+        type: choice
+        required: true
+        default: 'testpypi'
+        options:
+          - testpypi
+          - pypi
+      dry_run:
+        description: 'Verify build and clean install without uploading'
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags:
+      - 'sdk-python-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk-python-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build, test, and verify wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run unit tests across source tree
+        run: PYTHONPATH=packages/sdk-python/src python3 -m unittest discover -s packages/sdk-python/tests -v
+      - name: Build sdist and wheel
+        working-directory: packages/sdk-python
+        run: |
+          python3 -m pip install --upgrade pip build twine
+          python3 -m build
+          python3 -m twine check dist/*
+          ls -la dist/
+          python3 -m zipfile -l dist/*.whl
+      - name: Verify wheel in clean external virtual environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clean-py-venv"
+          "$RUNNER_TEMP/clean-py-venv/bin/pip" install --no-cache-dir packages/sdk-python/dist/*.whl
+          "$RUNNER_TEMP/clean-py-venv/bin/python" -c "
+          import os, ghost_request
+          from ghost_request import GhostRequestClient, GhostRequestConfig, parse_traceparent, sanitize_url
+          assert os.path.isfile(os.path.join(os.path.dirname(ghost_request.__file__), 'py.typed'))
+          assert parse_traceparent('00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01') is not None
+          assert 'secret' not in sanitize_url('https://example.com/?token=secret')
+          print('CLEAN_PY_WHEEL_OK', ghost_request.__version__)
+          "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdk-dist
+          path: packages/sdk-python/dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build-and-verify
+    if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    environment: pypi-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-sdk-dist
+          path: dist/
+      - name: Publish via Trusted Publishing (TestPyPI)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+      - name: Publish via Trusted Publishing (PyPI)
+        if: ${{ github.event_name == 'push' || inputs.target == 'pypi' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

@@ -1,6 +1,7 @@
 /** @type {import('jest').Config} */
 const config = {
   testEnvironment: 'node',
+  injectGlobals: false,
   roots: ['<rootDir>/test'],
   testMatch: ['**/*.spec.ts'],
   extensionsToTreatAsEsm: ['.ts'],
@@ -17,7 +18,6 @@ const config = {
     ],
   },
   clearMocks: true,
-  testTimeout: 600000
 };
 
 export default config;

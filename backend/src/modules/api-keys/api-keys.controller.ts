@@ -54,6 +54,18 @@ export class ApiKeysController {
     return this.apiKeysService.list(user.sub, projectId);
   }
 
+  @Post(':keyId/rotate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rotate an API key (creates a replacement and revokes the old key)' })
+  @ApiNotFoundResponse({ description: 'Project or API key not found.' })
+  rotate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('projectId', ParseObjectIdPipe) projectId: string,
+    @Param('keyId', ParseObjectIdPipe) keyId: string,
+  ) {
+    return this.apiKeysService.rotate(user.sub, projectId, keyId);
+  }
+
   @Delete(':keyId')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Revoke an API key immediately' })

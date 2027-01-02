@@ -19,6 +19,7 @@ import {
   ApiClientError,
   errorsApi,
   type BackendErrorGroup,
+  type ErrorCategory,
   type ErrorGroupStatus,
 } from '../services/apiClient';
 import type { Project } from '../types';
@@ -44,6 +45,12 @@ function statusStyle(status: ErrorGroupStatus): {
   return { label: 'Open', text: 'text-status-err' };
 }
 
+function categoryMeta(category: ErrorCategory): { label: string; text: string } {
+  if (category === 'expected_http') return { label: 'Expected HTTP', text: 'text-status-warn' };
+  if (category === 'unexpected_app') return { label: 'App failure', text: 'text-status-err' };
+  return { label: 'Unclassified', text: 'text-ink-muted' };
+}
+
 export function ErrorsPage({
   isAuthenticated,
   activeProject,
@@ -61,6 +68,7 @@ export function ErrorsPage({
   const [environments, setEnvironments] = useState<string[]>([]);
 
   const [statusTab, setStatusTab] = useState<StatusTab>('open');
+  const [categoryFilter, setCategoryFilter] = useState<'' | ErrorCategory>('');
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
@@ -111,6 +119,7 @@ export function ErrorsPage({
         page,
         limit: 20,
         status: statusTab === 'all' ? undefined : statusTab,
+        category: categoryFilter || undefined,
         serviceName: serviceFilter || undefined,
         environment: envFilter || undefined,
         from,
@@ -133,6 +142,7 @@ export function ErrorsPage({
     activeProject,
     page,
     statusTab,
+    categoryFilter,
     serviceFilter,
     envFilter,
     datePreset,
@@ -159,6 +169,7 @@ export function ErrorsPage({
 
   const hasFilters =
     searchInput !== '' ||
+    categoryFilter !== '' ||
     serviceFilter !== '' ||
     envFilter !== (activeEnvironment === 'all' ? '' : activeEnvironment) ||
     datePreset !== '7d' ||
@@ -167,6 +178,7 @@ export function ErrorsPage({
   const resetFilters = () => {
     setSearchInput('');
     setSearchQuery('');
+    setCategoryFilter('');
     setServiceFilter('');
     setEnvFilter(activeEnvironment === 'all' ? '' : activeEnvironment);
     setDatePreset('7d');
@@ -236,6 +248,20 @@ export function ErrorsPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value as '' | ErrorCategory);
+              setPage(1);
+            }}
+            aria-label="Filter by error category"
+            className="h-8.5 rounded-md border border-line bg-surface px-2.5 text-[12.5px] text-ink hover:border-line-strong focus:border-accent focus:outline-none cursor-pointer"
+          >
+            <option value="">All types</option>
+            <option value="unexpected_app">Unexpected app failure</option>
+            <option value="expected_http">Expected HTTP (4xx)</option>
+          </select>
+
           <select
             value={serviceFilter}
             onChange={(e) => {
@@ -396,6 +422,11 @@ export function ErrorsPage({
                         </p>
                         <p className="mt-1 font-mono text-[12px] text-ink-muted">
                           {group.fingerprint.slice(0, 12)}
+                          {' · '}
+                          <span className={categoryMeta(group.errorCategory).text}>
+                            {categoryMeta(group.errorCategory).label}
+                            {group.statusCode ? ` (${group.statusCode})` : ''}
+                          </span>
                           {group.reopenedAt ? ' · reopened' : ''}
                         </p>
                       </td>

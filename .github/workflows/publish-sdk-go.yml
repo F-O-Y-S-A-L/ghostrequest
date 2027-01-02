@@ -1,0 +1,64 @@
+name: Verify & Release Go SDK
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'packages/sdk-go/v*'
+      - 'sdk-go-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk-go-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Vet, test, and verify clean consumer
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go-version: ['1.22', '1.23']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+      - name: Vet and test Go SDK
+        working-directory: packages/sdk-go
+        run: |
+          go vet ./...
+          go test -race -v ./...
+      - name: Verify clean external Go consumer module
+        env:
+          SDK_PATH: ${{ github.workspace }}/packages/sdk-go
+        run: |
+          MOD_PATH=$(awk '/^module /{print $2; exit}' "$SDK_PATH/go.mod")
+          WORKDIR="$RUNNER_TEMP/clean-go-consumer"
+          mkdir -p "$WORKDIR"
+          cd "$WORKDIR"
+          go mod init example.com/clean-consumer
+          go mod edit -require="${MOD_PATH}@v0.0.0" -replace="${MOD_PATH}=${SDK_PATH}"
+          cat > main.go <<EOF
+          package main
+
+          import (
+              "fmt"
+              ghostrequest "${MOD_PATH}"
+          )
+
+          func main() {
+              tc, ok := ghostrequest.ParseTraceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+              if !ok || tc.TraceID == "" {
+                  panic("traceparent parse failed")
+              }
+              fmt.Println("CLEAN_GO_CONSUMER_OK", tc.TraceID)
+          }
+          EOF
+          go run .
+      - name: Reminder on Go Module Proxy publication
+        run: |
+          echo "Go Modules are distributed directly from the canonical Git repository and tag (proxy.golang.org indexes public tags)."
+          echo "Ensure go.mod module path matches the public GitHub repo (and subdirectory path if monorepo) before pushing the release tag."

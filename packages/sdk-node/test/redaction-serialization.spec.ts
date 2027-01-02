@@ -129,7 +129,7 @@ describe("Redaction & Safe Serialization", () => {
         env: { DB_PASSWORD: "secret" },
         dotenv: "SECRET=1",
         note: "raw eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-        providerKey: "sk_" + "live_" + "51AbCdEfGhIjKlMnOpQrStUvWx",
+        providerKey: "sk_" + "live_51AbCdEfGhIjKlMnOpQrStUvWx",
       },
       rules,
     )!;
@@ -139,5 +139,114 @@ describe("Redaction & Safe Serialization", () => {
     expect(out.dotenv).toBe("[REDACTED]");
     expect(out.note).toBe("raw [REDACTED]");
     expect(out.providerKey).toBe("[REDACTED]");
+  });
+
+  it("uses literal [REDACTED] for all sensitive query params and handles trailing-hyphen secrets", () => {
+    const customRules = buildRedactionRules({ additionalQueryParams: ["otp"] });
+    const url =
+      "https://api.example.com/callback?sig=abc&auth=xyz&code=123&otp=999&env=prod&environment=production&q=hello+world";
+
+    const clean = sanitizeUrl(url, customRules, { includeQueryParams: true });
+    expect(clean).toBe(
+      "https://api.example.com/callback?sig=[REDACTED]&auth=[REDACTED]&code=[REDACTED]&otp=[REDACTED]&env=[REDACTED]&environment=production&q=hello+world",
+    );
+    expect(clean).not.toContain("%5BREDACTED%5D");
+
+    const hyphenJwt =
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8-";
+    expect(redactText(`jwt ${hyphenJwt}`, rules, 200)).toBe("jwt [REDACTED]");
+    expect(
+      redactText("key sk_" + "live_51AbCdEfGhIjKlMnOpStUvW-", rules, 200),
+    ).toBe("key [REDACTED]");
+  });
+
+  it("enforces cross-SDK parity for sk-, hyphen/underscore keys, nested values, and non-over-redaction", () => {
+    const patterns = [
+      "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+      "gr_1234abcd_secret99",
+      "sk_live_abcdefghijklmno",
+      "sk_test_abcdefghijklmno",
+      "sk-abcdefghijklmno",
+      "ghp_1234567890abcdefghij",
+      "AIzaSyD1234567890abcdefg",
+    ];
+    for (const secret of patterns) {
+      const cleaned = redactText(`value=${secret}`, rules, 200);
+      expect(cleaned).toContain("[REDACTED]");
+      expect(cleaned).not.toContain("secret99");
+      expect(cleaned).not.toContain("abcdefghijkl");
+    }
+
+    expect(
+      redactText("risk-assessment-tool task-123456789012", rules, 200),
+    ).toBe("risk-assessment-tool task-123456789012");
+
+    const url =
+      "https://user:pass@api.example.com/v1/items?x-api-key=l1&x_api_key=l2&set-cookie=l3&set_cookie=l4&note=sk-abcdefghijklmno&ok=yes#frag";
+    const cleanUrl = sanitizeUrl(url, rules, { includeQueryParams: true });
+    for (const leaked of [
+      "user:pass",
+      "l1",
+      "l2",
+      "l3",
+      "l4",
+      "abcdefghijkl",
+      "#frag",
+    ]) {
+      expect(cleanUrl).not.toContain(leaked);
+    }
+    expect(cleanUrl).toContain("ok=yes");
+
+    const headers = redactHeaders(
+      {
+        "x-api-key": "h1",
+        x_api_key: "h2",
+        "set-cookie": "h3",
+        set_cookie: "h4",
+      },
+      rules,
+    );
+    expect(headers["x-api-key"]).toBe("[REDACTED]");
+    expect(headers["x_api_key"]).toBe("[REDACTED]");
+    expect(headers["set-cookie"]).toBe("[REDACTED]");
+    expect(headers["set_cookie"]).toBe("[REDACTED]");
+
+    const nonStringWithSecret = {
+      toString: () => "custom sk-abcdefghijklmno",
+    };
+    const meta = safeSerializeMetadata(
+      {
+        environment: "production",
+        label: "risk-assessment-tool",
+        nested: {
+          "x-api-key": "n1",
+          x_api_key: "n2",
+          "set-cookie": "n3",
+          set_cookie: "n4",
+          arr: ["sk-abcdefghijklmno", 42, true, { token: "inner-secret" }],
+        },
+        custom: nonStringWithSecret,
+        count: 7,
+      },
+      rules,
+    )!;
+    const serialized = JSON.stringify(meta);
+    expect(meta.environment).toBe("production");
+    expect(meta.label).toBe("risk-assessment-tool");
+    expect(meta.count).toBe(7);
+    expect(serialized).not.toContain("abcdefghijkl");
+    expect(serialized).not.toContain("inner-secret");
+    expect((meta.nested as Record<string, unknown>)["x-api-key"]).toBe(
+      "[REDACTED]",
+    );
+    expect((meta.nested as Record<string, unknown>)["x_api_key"]).toBe(
+      "[REDACTED]",
+    );
+    expect((meta.nested as Record<string, unknown>)["set-cookie"]).toBe(
+      "[REDACTED]",
+    );
+    expect((meta.nested as Record<string, unknown>)["set_cookie"]).toBe(
+      "[REDACTED]",
+    );
   });
 });

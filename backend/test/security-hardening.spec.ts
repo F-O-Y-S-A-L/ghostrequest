@@ -58,6 +58,21 @@ describe('Phase 7 Security Hardening', () => {
       process.env.APP_URL = 'ftp://ghostrequest.vercel.app';
       expect(() => loadAppConfig()).toThrow(/APP_URL/i);
 
+      for (const badUrl of [
+        'http://localhost:3000',
+        'https://localhost',
+        'https://127.0.0.1:3000',
+        'https://0.0.0.0:3000',
+        'https://[::1]:3000',
+        'https://app.local',
+        'https://192.168.1.25',
+        'https://10.0.0.5',
+        'https://user:pass@ghostrequest.vercel.app',
+      ]) {
+        process.env.APP_URL = badUrl;
+        expect(() => loadAppConfig()).toThrow(/APP_URL/i);
+      }
+
       process.env.APP_URL = 'https://ghostrequest.vercel.app///';
       expect(loadAppConfig().app.appUrl).toBe('https://ghostrequest.vercel.app');
     });
@@ -82,6 +97,15 @@ describe('Phase 7 Security Hardening', () => {
 
       process.env.OAUTH_CALLBACK_URL = 'ftp://ghostrequest-backend.vercel.app/auth/callback';
       expect(() => loadAppConfig()).toThrow(/OAUTH_CALLBACK_URL/i);
+
+      for (const badCallback of [
+        'http://localhost:4000/auth/callback',
+        'https://127.0.0.1:4000/auth/callback',
+        'https://user:pass@ghostrequest-backend.vercel.app/auth/callback',
+      ]) {
+        process.env.OAUTH_CALLBACK_URL = badCallback;
+        expect(() => loadAppConfig()).toThrow(/OAUTH_CALLBACK_URL/i);
+      }
     });
 
     it('normalizes trailing slashes in CORS_ORIGINS and rejects SameSite=None without Secure', () => {

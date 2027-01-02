@@ -26,7 +26,7 @@ interface AnalyticsPageProps {
   onNavigate: (path: string) => void;
 }
 
-type RangeKey = '1h' | '24h' | '7d' | '30d';
+type RangeKey = '15m' | '1h' | '24h' | '7d' | '30d';
 type AnalyticsTab = 'overview' | 'slow';
 
 function fmtMs(value: number | null | undefined): string {
@@ -65,6 +65,7 @@ export function AnalyticsPage({
     }
 
     const windowMs: Record<RangeKey, number> = {
+      '15m': 15 * 60_000,
       '1h': 60 * 60_000,
       '24h': 24 * 60 * 60_000,
       '7d': 7 * 24 * 60 * 60_000,
@@ -168,12 +169,13 @@ export function AnalyticsPage({
         title="Analytics"
         description="Request throughput, latency percentiles, slow operations, and environment comparisons."
         actions={
-          <SegmentedTabs<RangeKey>
+          <SegmentedTabs
             ariaLabel="Analytics time range"
             size="sm"
             value={range}
             onChange={setRange}
             options={[
+              { id: '15m', label: '15m' },
               { id: '1h', label: '1h' },
               { id: '24h', label: '24h' },
               { id: '7d', label: '7d' },
@@ -184,7 +186,7 @@ export function AnalyticsPage({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line">
-        <SegmentedTabs<AnalyticsTab>
+        <SegmentedTabs
           ariaLabel="Analytics view"
           variant="underline"
           size="sm"
@@ -260,7 +262,7 @@ export function AnalyticsPage({
       ) : tab === 'overview' ? (
         <div className="space-y-10">
           {/* Open summary strip */}
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-5 border-b border-line pb-7">
+          <section className="grid grid-cols-2 lg:grid-cols-5 gap-x-8 gap-y-5 border-b border-line pb-7">
             <div>
               <p className="text-[13px] text-ink-muted">Total requests</p>
               <p className="mt-1.5 font-mono text-[26px] font-semibold tabular-nums text-ink leading-none">
@@ -268,6 +270,16 @@ export function AnalyticsPage({
               </p>
               <p className="mt-2 text-[12.5px] text-ink-muted tabular-nums">
                 {overview.successRate}% successful
+              </p>
+            </div>
+            <div>
+              <p className="text-[13px] text-ink-muted">Throughput</p>
+              <p className="mt-1.5 font-mono text-[26px] font-semibold tabular-nums text-ink leading-none">
+                {overview.throughputRpm}
+                <span className="ml-1 text-[13px] font-normal text-ink-muted">rpm</span>
+              </p>
+              <p className="mt-2 text-[12.5px] text-ink-muted font-mono">
+                {overview.bucketGranularity} buckets
               </p>
             </div>
             <div>

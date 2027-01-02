@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class CreateProjectDto {
   @ApiProperty({ example: 'Billing API', minLength: 2, maxLength: 100 })
@@ -16,4 +24,20 @@ export class CreateProjectDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @ApiPropertyOptional({ description: 'Optional organization ID to attach this project to.' })
+  @IsOptional()
+  @IsMongoId()
+  organizationId?: string;
+
+  @ApiPropertyOptional({
+    example: ['production', 'staging', 'development'],
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  environments?: string[];
 }

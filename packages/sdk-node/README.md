@@ -17,14 +17,18 @@ Official Node.js SDK for **Ghost Request** — API execution intelligence for No
 | Database queries, cache ops, outbound HTTP calls, internal functions | **Manual** via `ghost.trace(name, fn)` |
 | Request/response bodies & query params | **Off by default** (opt-in with redaction) |
 
-This SDK has **zero runtime dependencies** and runs on **Node.js >= 18.17.0**.
+This SDK has **zero runtime dependencies**, ships as **ESM-only (`"type": "module"`)** with TypeScript declarations, and runs on **Node.js >= 18.17.0**.
+
+> **Full Guide**: See [`docs/sdk-guides/nodejs.md`](../../docs/sdk-guides/nodejs.md) and [`docs/README.md`](../../docs/README.md).
+> **Distribution status**: `0.1.0-beta.1` is beta-prepared and not yet published to npm.
 
 ---
 
 ## 2. Installation
 
 ```bash
-npm install @ghost-request/node
+# Public beta channel
+npm install @ghost-request/node@beta
 ```
 
 For local testing before publishing to npm:
@@ -36,7 +40,7 @@ npm install /path/to/packages/sdk-node
 # Option B: pack a tarball
 npm --prefix packages/sdk-node run build
 npm --prefix packages/sdk-node pack
-npm install ./packages/sdk-node/ghost-request-node-0.1.0.tgz
+npm install ./packages/sdk-node/ghost-request-node-0.1.0-beta.1.tgz
 ```
 
 ---
@@ -47,7 +51,7 @@ Store your project API key in an environment variable — never hardcode secrets
 
 ```bash
 GHOST_REQUEST_API_KEY="gr_12345678_your_secret_value"
-GHOST_REQUEST_ENDPOINT="https://api.ghostrequest.com"
+GHOST_REQUEST_ENDPOINT="https://ghostrequest-backend.vercel.app"
 NODE_ENV="production"
 ```
 
@@ -58,7 +62,7 @@ import { GhostRequest } from '@ghost-request/node';
 
 export const ghost = new GhostRequest({
   apiKey: process.env.GHOST_REQUEST_API_KEY!,
-  endpoint: process.env.GHOST_REQUEST_ENDPOINT, // defaults to https://api.ghostrequest.com
+  endpoint: process.env.GHOST_REQUEST_ENDPOINT, // defaults to https://ghostrequest-backend.vercel.app
   serviceName: 'billing-api',
   environment: process.env.NODE_ENV,
   enabled: true,
@@ -132,7 +136,7 @@ app.post('/v1/orders', async (req, res, next) => {
 app.use(ghostExpressErrorMiddleware(ghost));
 ```
 
-You can also import Express helpers from `@ghost-request/node/express`.
+You can also import helpers from subpath entrypoints: `@ghost-request/node/express`, `@ghost-request/node/fastify`, `@ghost-request/node/fetch`, and `@ghost-request/node/nestjs`.
 
 ---
 
@@ -142,8 +146,8 @@ Zero runtime dependencies on `@nestjs/common` or `rxjs`:
 
 ```ts
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { GhostRequest } from '@ghost-request/node';
 import {
-  GhostRequest,
   GhostRequestLifecycle,
   GhostRequestNestInterceptor,
   createGhostNestMiddleware,
@@ -213,9 +217,9 @@ ghost.captureError(err, {
 ## 10. Privacy & Redaction Defaults
 
 Ghost Request is secure by default:
-- **Redacted headers & keys**: `authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `x-api-key`, `credential`, `session`, `ssn`, `credit_card`, `cvv`, and more.
+- **Redacted headers & keys**: `authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `x-api-key`, `credential`, `session`, `ssn`, `credit_card`, `cvv`, exact `env`/`dotenv`/`process_env` keys (preserving `environment`), raw JWTs, common provider key prefixes (`sk_live_`, `sk_test_`, `ghp_`, `AIza`), and custom keys.
 - **Query parameters**: stripped from URLs by default (`captureQueryParams: false`). If opted in, sensitive query params (`token`, `api_key`, `password`, `sig`, etc.) are redacted.
-- **Request & response bodies**: **disabled** by default (`captureRequestBody: false`, `captureResponseBody: false`).
+- **Request & response bodies and headers**: **disabled** by default (`captureRequestBody: false`, `captureResponseBody: false`, `captureHeaders: false`). Note that the Ghost Request backend sanitizer enforces strict defense-in-depth and always replaces `headers`, `requestBody`, `responseBody`, and `body` metadata keys with `[REDACTED]` on ingestion.
 - **API key scrubbing**: the configured `apiKey` is actively scrubbed from error messages, stack traces, and metadata.
 - **NoSQL/prototype safety**: keys starting with `$`, containing `.`, or matching `__proto__`/`constructor`/`prototype` are stripped before sending.
 - **Size caps**: circular references are marked `[Circular]`; metadata and stack traces are bounded to safe sizes.

@@ -1,14 +1,14 @@
-import type { GhostRequest } from "../client";
+import type { GhostRequest } from '../client.js';
 import {
   ghostExpressMiddleware,
   type ExpressLikeRequest,
   type ExpressLikeResponse,
   type ExpressMiddlewareOptions,
   type ExpressNextFunction,
-} from "../middleware/express";
-import { generateId, outcomeFromStatusCode } from "../tracer";
-import { sanitizeUrl } from "../utils/redaction";
-import { serializeBodyPreview } from "../utils/serialization";
+} from '../middleware/express.js';
+import { generateId, outcomeFromStatusCode } from '../tracer.js';
+import { sanitizeUrl } from '../utils/redaction.js';
+import { serializeBodyPreview } from '../utils/serialization.js';
 
 export interface NestLikeMiddleware {
   use(
@@ -44,10 +44,7 @@ export interface NestCallHandlerLike<T = unknown> {
 }
 
 export interface NestLikeInterceptor<T = unknown> {
-  intercept(
-    context: NestExecutionContextLike,
-    next: NestCallHandlerLike<T>,
-  ): unknown;
+  intercept(context: NestExecutionContextLike, next: NestCallHandlerLike<T>): unknown;
 }
 
 export interface NestInterceptorOptions {
@@ -65,11 +62,7 @@ export function createGhostNestMiddleware(
 ): NestLikeMiddleware {
   const handler = ghostExpressMiddleware(client, options);
   return {
-    use(
-      req: ExpressLikeRequest,
-      res: ExpressLikeResponse,
-      next: ExpressNextFunction,
-    ): void {
+    use(req: ExpressLikeRequest, res: ExpressLikeResponse, next: ExpressNextFunction): void {
       handler(req, res, next);
     },
   };
@@ -89,12 +82,9 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
     private readonly options?: NestInterceptorOptions,
   ) {}
 
-  intercept(
-    context: NestExecutionContextLike,
-    next: NestCallHandlerLike,
-  ): unknown {
+  intercept(context: NestExecutionContextLike, next: NestCallHandlerLike): unknown {
     const settings = this.client.getIntegrationSettings();
-    if (!settings.enabled || context.getType() !== "http") {
+    if (!settings.enabled || context.getType() !== 'http') {
       return next.handle();
     }
 
@@ -107,18 +97,17 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
     }
 
     const existing = this.client.getCurrentTraceContext();
-    const traceId =
-      existing?.traceId ?? req.ghostTraceId ?? generateId("tr", 12);
+    const traceId = existing?.traceId ?? req.ghostTraceId ?? generateId('tr', 12);
     const parentSpanId = existing?.spanId ?? null;
-    const spanId = generateId("sp", 8);
+    const spanId = generateId('sp', 8);
 
-    const controllerName = context.getClass()?.name || "Controller";
-    const handlerName = context.getHandler()?.name || "handler";
+    const controllerName = context.getClass()?.name || 'Controller';
+    const handlerName = context.getHandler()?.name || 'handler';
     const operationName = `${controllerName}.${handlerName}`;
-    const method = (req.method || "GET").toUpperCase();
+    const method = (req.method || 'GET').toUpperCase();
     const rawRoute = req.route?.path
-      ? `${req.baseUrl ?? ""}${String(req.route.path)}`
-      : (req.path ?? req.originalUrl?.split("?")[0] ?? "/");
+      ? `${req.baseUrl ?? ''}${String(req.route.path)}`
+      : req.path ?? req.originalUrl?.split('?')[0] ?? '/';
     const route = sanitizeUrl(rawRoute, settings.redactionRules, {
       includeQueryParams: false,
       maxLength: 512,
@@ -136,30 +125,42 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
     const startHr = process.hrtime.bigint();
     let settled = false;
 
+    const isHttpErrorCode = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599;
+
+    const resolveErrorStatusCode = (err: unknown): number | null => {
+      if (!err || typeof err !== 'object') return null;
+      const errObj = err as { getStatus?: () => unknown; status?: unknown; statusCode?: unknown };
+      if (typeof errObj.getStatus === 'function') {
+        try {
+          const s = errObj.getStatus();
+          if (isHttpErrorCode(s)) return s;
+        } catch {
+          // Ignore malformed getStatus() implementations and fall through.
+        }
+      }
+      if (isHttpErrorCode(errObj.status)) {
+        return errObj.status;
+      }
+      if (isHttpErrorCode(errObj.statusCode)) {
+        return errObj.statusCode;
+      }
+      return null;
+    };
+
     const record = (err?: unknown, responsePayload?: unknown): void => {
       if (settled) return;
       settled = true;
       const duration = Number(process.hrtime.bigint() - startHr) / 1_000_000;
-      const candidateStatus =
-        err !== null &&
-        typeof err === "object" &&
-        "getStatus" in err &&
-        typeof err.getStatus === "function"
-          ? err.getStatus()
-          : undefined;
-
-      const errorStatus =
-        typeof candidateStatus === "number" &&
-        Number.isInteger(candidateStatus) &&
-        candidateStatus >= 400 &&
-        candidateStatus <= 599
-          ? candidateStatus
-          : undefined;
+      const extractedStatus = err !== undefined ? resolveErrorStatusCode(err) : null;
       const statusCode =
         err !== undefined
-          ? (errorStatus ??
-            (res?.statusCode && res.statusCode >= 400 ? res.statusCode : 500))
+          ? extractedStatus ?? (res?.statusCode && res.statusCode >= 400 ? res.statusCode : 500)
           : res?.statusCode || 200;
+      const isError =
+        err !== undefined
+          ? extractedStatus === null || extractedStatus >= 500
+          : statusCode >= 500;
 
       const metadata: Record<string, unknown> = {
         controller: controllerName,
@@ -179,25 +180,23 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
         spanId,
         parentSpanId,
         timestamp: startedAtIso,
-        eventType: "middleware",
+        eventType: 'middleware',
         operationName,
         duration,
-        status: statusCode >= 500 ? "error" : "ok",
+        status: isError ? 'error' : 'ok',
         request: { method, route, url },
         response: {
           statusCode,
           duration,
           outcome: outcomeFromStatusCode(statusCode),
         },
-        error: err,
+        error: isError ? err : undefined,
         metadata,
       });
     };
 
     const contextValue = { traceId, spanId, parentSpanId };
-    const source = this.client.runWithContext(contextValue, () =>
-      next.handle(),
-    );
+    const source = this.client.runWithContext(contextValue, () => next.handle());
 
     const wrap = (obs: NestObservableLike): NestObservableLike => {
       const wrapped: NestObservableLike = {
@@ -211,7 +210,7 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
             | ((val: unknown) => void),
         ) => {
           const observer =
-            typeof observerOrNext === "function"
+            typeof observerOrNext === 'function'
               ? { next: observerOrNext }
               : observerOrNext;
           let lastValue: unknown;
@@ -234,12 +233,10 @@ export class GhostRequestNestInterceptor implements NestLikeInterceptor {
         },
       };
 
-      if (typeof obs.pipe === "function") {
+      if (typeof obs.pipe === 'function') {
         wrapped.pipe = (...ops: unknown[]) => {
           const piped = obs.pipe!(...ops) as NestObservableLike;
-          return piped && typeof piped.subscribe === "function"
-            ? wrap(piped)
-            : piped;
+          return piped && typeof piped.subscribe === 'function' ? wrap(piped) : piped;
         };
       }
 

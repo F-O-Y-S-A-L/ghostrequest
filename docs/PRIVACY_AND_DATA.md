@@ -15,8 +15,9 @@ When instrumented with `@ghost-request/node`:
 - Passwords, API keys, or sensitive telemetry are never requested in beta feedback forms.
 
 ## 3. Redaction & Secret Protection
-- Sensitive keys (`authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `x-api-key`, `credential`, `session`, `ssn`, `credit_card`, `cvv`, and custom keys) are redacted.
-- The SDK actively scrubs the configured `apiKey` from error messages, stack traces, and metadata.
+- Sensitive keys (`authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `x-api-key`, `credential`, `session`, `ssn`, `credit_card`, `cvv`, exact `env`/`dotenv`/`process_env` keys while preserving `environment`, and custom keys) are redacted.
+- Even if SDK opt-in flags (`captureHeaders`, `captureRequestBody`, `captureResponseBody`) are enabled, the backend ingestion sanitizer always replaces `headers`, `requestBody`, `responseBody`, and `body` metadata keys with `[REDACTED]`.
+- The SDK and backend scrub `gr_<8hex>_<secret>` API keys, `Bearer` tokens, raw JWTs, and common provider key prefixes (`sk_live_`, `sk_test_`, `ghp_`, `AIza`) from error messages, stack traces, and metadata.
 - Backend sanitization strips prototype-pollution keys (`__proto__`, `constructor`, `prototype`), `$`-prefixed keys, and `.`-containing keys.
 - User-submitted feedback automatically scrubs `gr_<8hex>_<secret>` API keys and `Bearer` tokens before saving.
 - User passwords and project API keys are stored solely as Argon2id hashes (`select: false` and omitted from JSON serialization).

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
 export interface MetricsSnapshot {
+  scope: 'per-api-instance-in-memory';
+  isMultiInstanceAggregated: false;
   startedAt: string;
   uptimeSeconds: number;
   http: {
@@ -141,6 +143,8 @@ export class MetricsService {
 
   getSnapshot(): MetricsSnapshot {
     return {
+      scope: 'per-api-instance-in-memory',
+      isMultiInstanceAggregated: false,
       startedAt: this.startedAt.toISOString(),
       uptimeSeconds: Math.floor((Date.now() - this.startedAt.getTime()) / 1000),
       http: {

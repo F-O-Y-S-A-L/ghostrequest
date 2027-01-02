@@ -15,17 +15,24 @@ import {
   ValidateIf,
 } from 'class-validator';
 import type { AlertSeverity } from '../../notifications/schemas/notification.schema.js';
-import type { AlertConditionType } from '../schemas/alert-rule.schema.js';
+import type { AlertEventStatus } from '../schemas/alert-event.schema.js';
+import type { AlertConditionType, AlertPriorityLevel } from '../schemas/alert-rule.schema.js';
 
 const CONDITION_TYPES: AlertConditionType[] = [
   'error_rate',
   'error_count',
   'p95_latency',
+  'request_volume',
+  'issue_severity',
+  'dependency_failure',
+  'service_failure',
   'new_error_group',
   'resolved_error_reappeared',
 ];
 
 const SEVERITIES: AlertSeverity[] = ['info', 'warning', 'critical'];
+const PRIORITIES: AlertPriorityLevel[] = ['low', 'medium', 'high', 'critical'];
+const ALERT_STATUSES: AlertEventStatus[] = ['active', 'acknowledged', 'resolved', 'silenced'];
 
 export class CreateAlertRuleDto {
   @ApiProperty()
@@ -38,19 +45,30 @@ export class CreateAlertRuleDto {
   @MaxLength(140)
   name!: string;
 
+  @ApiPropertyOptional({ maxLength: 400 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(400)
+  description?: string | null;
+
   @ApiProperty({ enum: CONDITION_TYPES })
   @IsIn(CONDITION_TYPES)
   conditionType!: AlertConditionType;
 
-  @ApiProperty({
-    description:
-      'Threshold value (percent 0-100 for error_rate, ms for p95_latency, count for error_count/new_error_group/resolved_error_reappeared)',
-    minimum: 0,
-  })
+  @ApiProperty({ minimum: 0 })
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   threshold!: number;
+
+  @ApiPropertyOptional({ default: 1, minimum: 1, maximum: 100000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  minOccurrences?: number = 1;
 
   @ApiPropertyOptional({ default: 15, minimum: 1, maximum: 1440 })
   @IsOptional()
@@ -75,10 +93,42 @@ export class CreateAlertRuleDto {
   @MaxLength(64)
   environment?: string | null;
 
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined && value !== '')
+  @IsString()
+  @MaxLength(120)
+  serviceName?: string | null;
+
   @ApiPropertyOptional({ enum: SEVERITIES, default: 'warning' })
   @IsOptional()
   @IsIn(SEVERITIES)
   severity?: AlertSeverity = 'warning';
+
+  @ApiPropertyOptional({ enum: PRIORITIES })
+  @IsOptional()
+  @IsIn(PRIORITIES)
+  priority?: AlertPriorityLevel;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  escalationEnabled?: boolean = false;
+
+  @ApiPropertyOptional({ default: 15, minimum: 1, maximum: 1440 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  escalationAfterMinutes?: number = 15;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 240 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined && value !== '')
+  @IsString()
+  @MaxLength(240)
+  escalationPolicy?: string | null;
 
   @ApiPropertyOptional({ default: true })
   @IsOptional()
@@ -98,6 +148,13 @@ export class UpdateAlertRuleDto {
   @MaxLength(140)
   name?: string;
 
+  @ApiPropertyOptional({ maxLength: 400 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined)
+  @IsString()
+  @MaxLength(400)
+  description?: string | null;
+
   @ApiPropertyOptional({ enum: CONDITION_TYPES })
   @IsOptional()
   @IsIn(CONDITION_TYPES)
@@ -109,6 +166,14 @@ export class UpdateAlertRuleDto {
   @IsNumber()
   @Min(0)
   threshold?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  minOccurrences?: number;
 
   @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
   @IsOptional()
@@ -133,15 +198,90 @@ export class UpdateAlertRuleDto {
   @MaxLength(64)
   environment?: string | null;
 
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined && value !== '')
+  @IsString()
+  @MaxLength(120)
+  serviceName?: string | null;
+
   @ApiPropertyOptional({ enum: SEVERITIES })
   @IsOptional()
   @IsIn(SEVERITIES)
   severity?: AlertSeverity;
 
+  @ApiPropertyOptional({ enum: PRIORITIES })
+  @IsOptional()
+  @IsIn(PRIORITIES)
+  priority?: AlertPriorityLevel;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  escalationEnabled?: boolean;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  escalationAfterMinutes?: number;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 240 })
+  @IsOptional()
+  @ValidateIf((_obj, value) => value !== null && value !== undefined && value !== '')
+  @IsString()
+  @MaxLength(240)
+  escalationPolicy?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+}
+
+export class PreviewAlertRuleDto {
+  @ApiProperty()
+  @IsMongoId()
+  projectId!: string;
+
+  @ApiProperty({ enum: CONDITION_TYPES })
+  @IsIn(CONDITION_TYPES)
+  conditionType!: AlertConditionType;
+
+  @ApiProperty({ minimum: 0 })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  threshold!: number;
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  minOccurrences?: number = 1;
+
+  @ApiPropertyOptional({ default: 15, minimum: 1, maximum: 1440 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  evaluationWindowMinutes?: number = 15;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  environment?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  serviceName?: string | null;
 }
 
 export class AlertProjectQueryDto {
@@ -159,6 +299,48 @@ export class ListAlertEventsQueryDto {
   @IsOptional()
   @IsMongoId()
   ruleId?: string;
+
+  @ApiPropertyOptional({ enum: ALERT_STATUSES })
+  @IsOptional()
+  @IsIn(ALERT_STATUSES)
+  status?: AlertEventStatus;
+
+  @ApiPropertyOptional({ enum: PRIORITIES })
+  @IsOptional()
+  @IsIn(PRIORITIES)
+  priority?: AlertPriorityLevel;
+
+  @ApiPropertyOptional({ enum: SEVERITIES })
+  @IsOptional()
+  @IsIn(SEVERITIES)
+  severity?: AlertSeverity;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  serviceName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  environment?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  to?: string;
+
+  @ApiPropertyOptional({ enum: ['newest', 'oldest', 'priority'] })
+  @IsOptional()
+  @IsIn(['newest', 'oldest', 'priority'])
+  sort?: 'newest' | 'oldest' | 'priority';
 
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()
@@ -180,4 +362,26 @@ export class EvaluateAlertsDto {
   @ApiProperty()
   @IsMongoId()
   projectId!: string;
+}
+
+export class AlertActionDto {
+  @ApiProperty()
+  @IsMongoId()
+  projectId!: string;
+
+  @ApiPropertyOptional({ maxLength: 400 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  note?: string;
+}
+
+export class SilenceAlertDto extends AlertActionDto {
+  @ApiPropertyOptional({ default: 60, minimum: 5, maximum: 10080 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(10080)
+  durationMinutes?: number = 60;
 }

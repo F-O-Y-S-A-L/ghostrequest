@@ -11,15 +11,26 @@ import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
 import { Model, Types } from 'mongoose';
 import type { AppConfig } from '../../config/app.config.js';
-import { Span, SpanDocument } from '../telemetry/schemas/span.schema.js';
+import {
+  Span,
+  SpanDocument,
+  type SpanEventRecord,
+  type SpanLinkRecord,
+  type SpanOtelContext,
+} from '../telemetry/schemas/span.schema.js';
 import { Trace, TraceDocument } from '../telemetry/schemas/trace.schema.js';
 import {
+  extractAndSanitizeOtelContext,
+  redactStringSecrets,
+  sanitizeDbOperation,
   sanitizeError,
   sanitizeMetadata,
   sanitizeRequest,
   sanitizeResponse,
 } from '../telemetry/telemetry-sanitizer.util.js';
+import { ArchitectureDiscoveryService } from '../architecture/architecture-discovery.service.js';
 import { ErrorsService } from '../errors/errors.service.js';
+import { LiveEventsService } from '../observability/live-events.service.js';
 import { MetricsService } from '../observability/metrics.service.js';
 import { TelemetryEventDto } from './dto/telemetry-event.dto.js';
 import type { IngestContext } from './guards/api-key-auth.guard.js';
@@ -52,6 +63,10 @@ interface PreparedSpan {
     parentSpanId: string | null;
     projectId: Types.ObjectId;
     serviceName: string;
+    serviceNamespace: string | null;
+    serviceVersion: string | null;
+    serviceInstanceId: string | null;
+    spanKind: number | null;
     environment: string;
     eventType: TelemetryEventDto['eventType'];
     operationName: string;
@@ -62,6 +77,10 @@ interface PreparedSpan {
     request: ReturnType<typeof sanitizeRequest>;
     response: ReturnType<typeof sanitizeResponse>;
     error: ReturnType<typeof sanitizeError>;
+    otel: SpanOtelContext | null;
+    statusMessage: string | null;
+    spanEvents: SpanEventRecord[] | null;
+    spanLinks: SpanLinkRecord[] | null;
     metadata: Record<string, unknown> | null;
   };
 }
@@ -85,6 +104,9 @@ export class IngestionService {
     configService: ConfigService,
     @Optional() private readonly errorsService?: ErrorsService,
     @Optional() private readonly metricsService?: MetricsService,
+    @Optional() private readonly liveEventsService?: LiveEventsService,
+    @Optional()
+    private readonly architectureDiscoveryService?: ArchitectureDiscoveryService,
   ) {
     this.appConfig = configService.getOrThrow<AppConfig>('app');
   }
@@ -179,6 +201,40 @@ export class IngestionService {
 
       const completedAt = new Date(startedAt.getTime() + dto.duration);
 
+      const sanitizedMetadata = sanitizeMetadata(
+        dto.metadata,
+        this.appConfig.ingestMaxMetadataBytes,
+      );
+      const otelContext = extractAndSanitizeOtelContext({
+        metadata: dto.metadata,
+      });
+      const metaNs =
+        typeof dto.metadata?.serviceNamespace === 'string'
+          ? dto.metadata.serviceNamespace.trim().slice(0, 120)
+          : null;
+      const metaVer =
+        typeof dto.metadata?.serviceVersion === 'string'
+          ? dto.metadata.serviceVersion.trim().slice(0, 64)
+          : null;
+      const metaInst =
+        typeof dto.metadata?.serviceInstanceId === 'string'
+          ? dto.metadata.serviceInstanceId.trim().slice(0, 160)
+          : null;
+      const metaKind =
+        typeof dto.metadata?.spanKind === 'number' &&
+        Number.isInteger(dto.metadata.spanKind) &&
+        dto.metadata.spanKind >= 0 &&
+        dto.metadata.spanKind <= 5
+          ? dto.metadata.spanKind
+          : null;
+
+      const reportedEnvironment = dto.environment.trim().toLowerCase();
+      const effectiveEnvironment = context.environment ?? reportedEnvironment;
+      const metadataWithEnv =
+        context.environment && reportedEnvironment !== context.environment
+          ? { ...(sanitizedMetadata ?? {}), reportedEnvironment }
+          : sanitizedMetadata;
+
       prepared.push({
         index: i,
         doc: {
@@ -190,9 +246,17 @@ export class IngestionService {
           // Always bind projectId from the authenticated API key, never from payload.
           projectId: projectObjectId,
           serviceName: dto.serviceName.trim(),
-          environment: dto.environment.trim().toLowerCase(),
+          serviceNamespace: dto.serviceNamespace?.trim() || metaNs || null,
+          serviceVersion: dto.serviceVersion?.trim() || metaVer || null,
+          serviceInstanceId: dto.serviceInstanceId?.trim() || metaInst || null,
+          spanKind:
+            typeof dto.spanKind === 'number' ? dto.spanKind : metaKind,
+          environment: effectiveEnvironment,
           eventType: dto.eventType,
-          operationName: dto.operationName.trim(),
+          operationName:
+            dto.eventType === 'db.query'
+              ? sanitizeDbOperation(dto.operationName)
+              : dto.operationName.trim(),
           startedAt,
           completedAt,
           duration: dto.duration,
@@ -200,10 +264,32 @@ export class IngestionService {
           request: sanitizeRequest(dto.request),
           response: sanitizeResponse(dto.response),
           error: sanitizeError(dto.error, this.appConfig.ingestMaxStackTraceChars),
-          metadata: sanitizeMetadata(
-            dto.metadata,
-            this.appConfig.ingestMaxMetadataBytes,
-          ),
+          otel: otelContext,
+          statusMessage:
+            typeof dto.statusMessage === 'string' && dto.statusMessage.trim().length > 0
+              ? redactStringSecrets(dto.statusMessage.trim(), 512)
+              : null,
+          spanEvents:
+            Array.isArray(dto.spanEvents) && dto.spanEvents.length > 0
+              ? dto.spanEvents.slice(0, 32).map((ev) => ({
+                  name: redactStringSecrets(ev.name.trim(), 160),
+                  timestamp: ev.timestamp,
+                  attributes: sanitizeMetadata(ev.attributes, 2048),
+                }))
+              : null,
+          spanLinks:
+            Array.isArray(dto.spanLinks) && dto.spanLinks.length > 0
+              ? dto.spanLinks.slice(0, 32).map((link) => ({
+                  traceId: link.traceId.trim().slice(0, 128),
+                  spanId: link.spanId.trim().slice(0, 128),
+                  traceState:
+                    typeof link.traceState === 'string' && link.traceState.trim().length > 0
+                      ? redactStringSecrets(link.traceState.trim(), 512)
+                      : null,
+                  attributes: sanitizeMetadata(link.attributes, 2048),
+                }))
+              : null,
+          metadata: metadataWithEnv,
         },
       });
     }
@@ -272,6 +358,38 @@ export class IngestionService {
 
     if (acceptedSpans.length > 0) {
       await this.upsertTraces(acceptedSpans);
+      if (this.architectureDiscoveryService) {
+        try {
+          await this.architectureDiscoveryService.recordIngestedSpans(
+            projectObjectId,
+            acceptedSpans.map((span) => ({
+              traceId: span.traceId,
+              spanId: span.spanId,
+              parentSpanId: span.parentSpanId,
+              serviceName: span.serviceName,
+              serviceNamespace: span.serviceNamespace,
+              serviceVersion: span.serviceVersion,
+              serviceInstanceId: span.serviceInstanceId,
+              spanKind: span.spanKind,
+              environment: span.environment,
+              eventType: span.eventType,
+              operationName: span.operationName,
+              duration: span.duration,
+              status: span.status,
+              startedAt: span.startedAt,
+              request: span.request,
+              response: span.response,
+              error: span.error,
+              otel: span.otel,
+              metadata: span.metadata,
+            })),
+          );
+        } catch (err) {
+          this.logger.warn(
+            `Failed to record service dependencies for batch: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
       if (this.errorsService) {
         for (const span of acceptedSpans) {
           if (span.status === 'error' || span.error) {
@@ -284,6 +402,11 @@ export class IngestionService {
                 environment: span.environment,
                 operationName: span.operationName,
                 occurredAt: span.startedAt,
+                eventType: span.eventType,
+                statusCode: span.response?.statusCode ?? null,
+                unhandled:
+                  Boolean(span.metadata && span.metadata.unhandled === true) ||
+                  span.eventType === 'error',
                 error: {
                   name: span.error?.name ?? 'Error',
                   message:
@@ -297,6 +420,48 @@ export class IngestionService {
                 `Failed to record error group for span ${span.eventId}: ${err instanceof Error ? err.message : String(err)}`,
               );
             }
+          }
+        }
+      }
+
+      if (this.liveEventsService) {
+        for (const span of acceptedSpans) {
+          if (span.status === 'error' || span.error) {
+            this.liveEventsService.emit({
+              id: `span-err:${span.eventId}`,
+              kind: 'error',
+              projectId: span.projectId.toString(),
+              environment: span.environment,
+              serviceName: span.serviceName,
+              title: span.error?.name
+                ? `${span.error.name}: ${span.error.message}`.slice(0, 180)
+                : `Error in ${span.operationName}`.slice(0, 180),
+              subtitle: span.operationName,
+              status: 'error',
+              statusCode: span.response?.statusCode ?? null,
+              duration: span.duration,
+              traceId: span.traceId,
+              errorGroupId: null,
+              httpMethod: span.request?.method ?? null,
+              timestamp: span.startedAt.toISOString(),
+            });
+          } else if (span.eventType === 'custom') {
+            this.liveEventsService.emit({
+              id: `span:${span.eventId}`,
+              kind: 'log',
+              projectId: span.projectId.toString(),
+              environment: span.environment,
+              serviceName: span.serviceName,
+              title: span.operationName.slice(0, 180),
+              subtitle: span.serviceName,
+              status: 'info',
+              statusCode: span.response?.statusCode ?? null,
+              duration: span.duration,
+              traceId: span.traceId,
+              errorGroupId: null,
+              httpMethod: span.request?.method ?? null,
+              timestamp: span.startedAt.toISOString(),
+            });
           }
         }
       }
@@ -368,6 +533,7 @@ export class IngestionService {
             parentSpanId: 1,
             eventType: 1,
             serviceName: 1,
+            serviceNamespace: 1,
             environment: 1,
             operationName: 1,
             startedAt: 1,
@@ -414,6 +580,7 @@ export class IngestionService {
         projectId,
         traceId,
         serviceName: primary.serviceName,
+        serviceNamespace: primary.serviceNamespace ?? null,
         environment: primary.environment,
         operationName: primary.operationName,
         startedAt: minStart,
@@ -434,6 +601,22 @@ export class IngestionService {
             { upsert: true, new: true },
           )
           .exec();
+        this.liveEventsService?.emit({
+          id: `trace:${traceId}`,
+          kind: 'trace',
+          projectId: projectId.toString(),
+          environment: summary.environment,
+          serviceName: summary.serviceName,
+          title: summary.operationName.slice(0, 180),
+          subtitle: `${summary.serviceName} · ${summary.environment}`,
+          status: summary.status,
+          statusCode: summary.statusCode,
+          duration: summary.duration,
+          traceId: summary.traceId,
+          errorGroupId: null,
+          httpMethod: summary.httpMethod,
+          timestamp: summary.startedAt.toISOString(),
+        });
         return;
       } catch (err) {
         const mongoErr = err as { code?: number };

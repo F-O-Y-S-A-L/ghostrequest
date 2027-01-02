@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { TraceContextManager } from './context';
+import type { TraceContextManager } from './context.js';
 import type {
   CaptureErrorOptions,
   ResolvedGhostRequestConfig,
@@ -10,13 +10,13 @@ import type {
   TelemetryResponseInfo,
   TelemetryStatus,
   TraceOptions,
-} from './types';
+} from './types.js';
 import {
   redactText,
   sanitizeUrl,
   type RedactionRules,
-} from './utils/redaction';
-import { safeSerializeMetadata } from './utils/serialization';
+} from './utils/redaction.js';
+import { safeSerializeMetadata } from './utils/serialization.js';
 
 export function generateId(prefix: string, byteLength = 12): string {
   return `${prefix}_${randomBytes(byteLength).toString('hex')}`;
@@ -155,6 +155,7 @@ export class Tracer {
     parentSpanId: string | null;
     timestamp: string;
     eventType: TelemetryEvent['eventType'];
+    spanKind?: number | null;
     operationName: string;
     duration: number;
     status: TelemetryStatus;
@@ -176,6 +177,19 @@ export class Tracer {
       duration: normalizeDurationMs(params.duration),
       status: params.status,
     };
+
+    if (this.config.serviceNamespace) {
+      event.serviceNamespace = this.config.serviceNamespace;
+    }
+    if (this.config.serviceVersion) {
+      event.serviceVersion = this.config.serviceVersion;
+    }
+    if (this.config.serviceInstanceId) {
+      event.serviceInstanceId = this.config.serviceInstanceId;
+    }
+    if (typeof params.spanKind === 'number' && Number.isInteger(params.spanKind)) {
+      event.spanKind = params.spanKind;
+    }
 
     if (params.parentSpanId !== null) {
       event.parentSpanId = params.parentSpanId;
@@ -295,6 +309,7 @@ export class Tracer {
           parentSpanId,
           timestamp,
           eventType: options?.eventType ?? 'custom',
+          spanKind: options?.spanKind,
           operationName,
           duration: elapsedMs,
           status,
@@ -314,6 +329,7 @@ export class Tracer {
     parentSpanId?: string | null;
     timestamp?: string;
     eventType: TelemetryEvent['eventType'];
+    spanKind?: number | null;
     operationName: string;
     duration: number;
     status: TelemetryStatus;
@@ -349,6 +365,7 @@ export class Tracer {
       parentSpanId,
       timestamp: params.timestamp ?? new Date().toISOString(),
       eventType: params.eventType,
+      spanKind: params.spanKind,
       operationName: params.operationName,
       duration: params.duration,
       status: params.status,

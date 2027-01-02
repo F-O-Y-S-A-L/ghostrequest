@@ -13,6 +13,7 @@ import {
 } from 'class-validator';
 
 export const ERROR_STATUSES = ['open', 'resolved', 'ignored'] as const;
+export const ERROR_CATEGORIES = ['expected_http', 'unexpected_app', 'unknown'] as const;
 
 export class ListErrorsQueryDto {
   @ApiProperty({ description: 'Project ID owned by the authenticated user.' })
@@ -38,6 +39,11 @@ export class ListErrorsQueryDto {
   @IsOptional()
   @IsIn(ERROR_STATUSES)
   status?: (typeof ERROR_STATUSES)[number];
+
+  @ApiPropertyOptional({ enum: ERROR_CATEGORIES })
+  @IsOptional()
+  @IsIn(ERROR_CATEGORIES)
+  category?: (typeof ERROR_CATEGORIES)[number];
 
   @ApiPropertyOptional({ example: 'billing-api' })
   @IsOptional()

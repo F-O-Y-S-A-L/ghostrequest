@@ -1,5 +1,8 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsMongoId,
   IsNumber,
   IsOptional,
   IsString,
@@ -44,4 +47,23 @@ export class UpdateProjectDto {
   @Min(1)
   @Max(365)
   traceRetentionDays?: number | null;
+
+  @ApiPropertyOptional({
+    example: ['production', 'staging', 'development'],
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @IsString({ each: true })
+  @MaxLength(40, { each: true })
+  environments?: string[];
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Attach or detach this project from an organization.',
+  })
+  @IsOptional()
+  @IsMongoId()
+  organizationId?: string | null;
 }

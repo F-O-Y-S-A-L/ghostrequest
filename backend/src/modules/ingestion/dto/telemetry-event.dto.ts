@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDateString,
   IsIn,
   IsInt,
@@ -24,6 +26,7 @@ export const EVENT_TYPES: TelemetryEventType[] = [
   'http.client',
   'db.query',
   'cache.op',
+  'messaging',
   'middleware',
   'error',
   'custom',
@@ -97,6 +100,41 @@ export class IngestErrorDto {
   stackTrace?: string;
 }
 
+export class SpanEventDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  name!: string;
+
+  @IsDateString()
+  timestamp!: string;
+
+  @IsOptional()
+  @IsObject()
+  attributes?: Record<string, unknown>;
+}
+
+export class SpanLinkDto {
+  @IsString()
+  @MinLength(4)
+  @MaxLength(128)
+  traceId!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(128)
+  spanId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  traceState?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  attributes?: Record<string, unknown>;
+}
+
 export class TelemetryEventDto {
   @ApiProperty({ example: '1.0', enum: [SUPPORTED_SCHEMA_VERSION] })
   @IsIn([SUPPORTED_SCHEMA_VERSION])
@@ -150,6 +188,36 @@ export class TelemetryEventDto {
   @MaxLength(120)
   serviceName!: string;
 
+  @ApiPropertyOptional({ example: 'payments', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  serviceNamespace?: string | null;
+
+  @ApiPropertyOptional({ example: '1.4.2', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  serviceVersion?: string | null;
+
+  @ApiPropertyOptional({ example: 'orders-api-7f9c8d-xk2pq', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  serviceInstanceId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'OpenTelemetry SpanKind (1=INTERNAL, 2=SERVER, 3=CLIENT, 4=PRODUCER, 5=CONSUMER).',
+    example: 2,
+    minimum: 0,
+    maximum: 5,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5)
+  spanKind?: number | null;
+
   @ApiProperty({ example: 'production' })
   @IsString()
   @MinLength(1)
@@ -189,6 +257,28 @@ export class TelemetryEventDto {
   @ValidateNested()
   @Type(() => IngestErrorDto)
   error?: IngestErrorDto;
+
+  @ApiPropertyOptional({ example: 'Rate limit exceeded on upstream call', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  statusMessage?: string | null;
+
+  @ApiPropertyOptional({ type: [SpanEventDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @ValidateNested({ each: true })
+  @Type(() => SpanEventDto)
+  spanEvents?: SpanEventDto[];
+
+  @ApiPropertyOptional({ type: [SpanLinkDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @ValidateNested({ each: true })
+  @Type(() => SpanLinkDto)
+  spanLinks?: SpanLinkDto[];
 
   @ApiPropertyOptional({
     example: { region: 'ap-southeast-1', rowsAffected: 1 },

@@ -36,4 +36,26 @@ export class AnalyticsController {
   ) {
     return this.analyticsService.getSlowItems(user.sub, query);
   }
+
+  @Get('database')
+  @ApiOperation({
+    summary: 'Monitor db.query spans, slow/failed DB operations, and MongoDB connection pool health',
+  })
+  getDatabase(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: SlowTracesQueryDto,
+  ) {
+    return this.analyticsService.getDatabaseMonitoring(user.sub, query);
+  }
+
+  @Get('external')
+  @ApiOperation({
+    summary: 'Monitor outgoing http.client spans, destinations, timeouts, and connection failures',
+  })
+  getExternal(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: SlowTracesQueryDto,
+  ) {
+    return this.analyticsService.getExternalMonitoring(user.sub, query);
+  }
 }

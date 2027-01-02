@@ -2,7 +2,7 @@ import type {
   ResolvedGhostRequestConfig,
   TelemetryEvent,
   TransportStats,
-} from './types';
+} from './types.js';
 
 const PERMANENT_ERROR_STATUSES = new Set([400, 401, 403, 404, 413, 422]);
 const MAX_RETRY_DELAY_MS = 15_000;
@@ -218,7 +218,7 @@ export class HttpTransport {
           headers: {
             'content-type': 'application/json',
             'x-api-key': this.config.apiKey,
-            'user-agent': 'ghost-request-node/0.1.0',
+            'user-agent': 'ghost-request-node/0.1.0-beta.1',
           },
           body: payload,
           signal: controller.signal,

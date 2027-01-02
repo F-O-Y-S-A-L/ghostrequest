@@ -5,6 +5,7 @@ export type TelemetryEventType =
   | 'http.client'
   | 'db.query'
   | 'cache.op'
+  | 'messaging'
   | 'middleware'
   | 'error'
   | 'custom';
@@ -48,6 +49,10 @@ export interface TelemetryEvent {
   timestamp: string;
   eventType: TelemetryEventType;
   serviceName: string;
+  serviceNamespace?: string | null;
+  serviceVersion?: string | null;
+  serviceInstanceId?: string | null;
+  spanKind?: number | null;
   environment: string;
   operationName: string;
   request?: TelemetryRequestInfo;
@@ -62,10 +67,12 @@ export interface TraceContext {
   traceId: string;
   spanId: string;
   parentSpanId: string | null;
+  traceFlags?: string;
 }
 
 export interface TraceOptions {
   eventType?: TelemetryEventType;
+  spanKind?: number | null;
   metadata?: Record<string, unknown>;
   request?: TelemetryRequestInfo;
   response?: TelemetryResponseInfo;
@@ -79,6 +86,56 @@ export interface CaptureErrorOptions {
   metadata?: Record<string, unknown>;
   request?: TelemetryRequestInfo;
   response?: TelemetryResponseInfo;
+}
+
+export type StructuredLogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface StructuredLogEntry {
+  eventId: string;
+  level: StructuredLogLevel;
+  message: string;
+  serviceName: string;
+  environment: string;
+  timestamp: string;
+  traceId?: string | null;
+  spanId?: string | null;
+  requestId?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface LogOptions {
+  traceId?: string | null;
+  spanId?: string | null;
+  requestId?: string | null;
+  metadata?: Record<string, unknown>;
+  timestamp?: string;
+}
+
+export interface DbQueryOptions {
+  dbSystem?: string;
+  collection?: string;
+  operation?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CacheOpOptions {
+  cacheSystem?: string;
+  operation?: string;
+  serverAddress?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface MessagingOptions {
+  messagingSystem?: string;
+  destination?: string;
+  operation?: 'publish' | 'send' | 'receive' | 'process' | string;
+  direction?: 'producer' | 'consumer';
+  metadata?: Record<string, unknown>;
+}
+
+export interface HttpCallOptions {
+  metadata?: Record<string, unknown>;
+  extractStatusCode?: (result: unknown) => number | undefined;
 }
 
 export interface SpanHandle {
@@ -107,6 +164,9 @@ export interface GhostRequestConfig {
   apiKey: string;
   endpoint?: string;
   serviceName: string;
+  serviceNamespace?: string;
+  serviceVersion?: string;
+  serviceInstanceId?: string;
   environment?: string;
   enabled?: boolean;
   sampleRate?: number;
@@ -132,6 +192,9 @@ export interface ResolvedGhostRequestConfig {
   apiKey: string;
   ingestUrl: string;
   serviceName: string;
+  serviceNamespace?: string;
+  serviceVersion?: string;
+  serviceInstanceId?: string;
   environment: string;
   enabled: boolean;
   sampleRate: number;

@@ -6,16 +6,30 @@ import {
   Bell,
   BookOpen,
   ChevronRight,
+  Clock,
+  Coins,
+  Database,
   FileText,
   FolderKanban,
+  Gauge,
   KeyRound,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
+  Network,
+  Rocket,
+  ScrollText,
+  Search,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Siren,
   Sun,
+  Target,
+  Users,
   X,
 } from 'lucide-react';
 import { BrandMark } from '../components/ui/BrandMark';
@@ -38,6 +52,7 @@ interface AppLayoutProps {
   onboardingRemaining: number;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  onOpenSearch?: () => void;
   fullBleed?: boolean;
   children: ReactNode;
 }
@@ -71,6 +86,7 @@ export function AppLayout({
   onboardingRemaining,
   theme = 'dark',
   onToggleTheme,
+  onOpenSearch,
   fullBleed = false,
   children,
 }: AppLayoutProps) {
@@ -99,16 +115,88 @@ export function AppLayout({
           icon: AlertTriangle,
         },
         {
+          label: 'Issues',
+          path: '/issues',
+          match: ['/issues', '/issues/:id'],
+          icon: ShieldAlert,
+        },
+        {
+          label: 'Logs',
+          path: '/logs',
+          match: ['/logs'],
+          icon: ScrollText,
+        },
+        {
+          label: 'Monitoring',
+          path: '/monitoring',
+          match: ['/monitoring'],
+          icon: Database,
+        },
+        {
+          label: 'Service Map',
+          path: '/service-map',
+          match: ['/service-map'],
+          icon: Network,
+        },
+        {
           label: 'Analytics',
           path: '/analytics',
           match: ['/analytics'],
           icon: BarChart3,
         },
         {
+          label: 'Operations',
+          path: '/operations',
+          match: ['/operations'],
+          icon: Gauge,
+        },
+        {
           label: 'Alerts',
           path: '/alerts',
           match: ['/alerts'],
           icon: Bell,
+        },
+        {
+          label: 'Incidents',
+          path: '/incidents',
+          match: ['/incidents'],
+          icon: Siren,
+        },
+        {
+          label: 'Releases',
+          path: '/releases',
+          match: ['/releases'],
+          icon: Rocket,
+        },
+        {
+          label: 'Synthetics',
+          path: '/synthetics',
+          match: ['/synthetics'],
+          icon: Clock,
+        },
+        {
+          label: 'SLOs',
+          path: '/slos',
+          match: ['/slos'],
+          icon: Target,
+        },
+        {
+          label: 'Custom Dashboards',
+          path: '/dashboards',
+          match: ['/dashboards'],
+          icon: LayoutGrid,
+        },
+        {
+          label: 'Cost Intelligence',
+          path: '/costs',
+          match: ['/costs'],
+          icon: Coins,
+        },
+        {
+          label: 'Security',
+          path: '/security',
+          match: ['/security'],
+          icon: ShieldCheck,
         },
       ],
     },
@@ -120,6 +208,12 @@ export function AppLayout({
           path: '/projects',
           match: ['/projects', '/projects/:id'],
           icon: FolderKanban,
+        },
+        {
+          label: 'Team',
+          path: '/team',
+          match: ['/team'],
+          icon: Users,
         },
         {
           label: 'API Keys & SDK',
@@ -384,15 +478,32 @@ export function AppLayout({
             </nav>
           </div>
 
-          {activeProject && (
-            <div className="hidden sm:flex items-center gap-2 text-[12.5px] text-ink-muted shrink-0 whitespace-nowrap">
-              <span>{activeProject.name}</span>
-              <span aria-hidden="true">/</span>
-              <span className="font-mono text-ink-secondary">
-                {activeEnvironment === 'all' ? 'All environments' : activeEnvironment}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            {onOpenSearch && (
+              <button
+                type="button"
+                onClick={onOpenSearch}
+                aria-label="Open global search"
+                className="inline-flex h-8 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-[12.5px] text-ink-muted hover:border-line-strong hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">Search…</span>
+                <kbd className="hidden md:inline-block rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-ink-muted leading-none">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+
+            {activeProject && (
+              <div className="hidden sm:flex items-center gap-2 text-[12.5px] text-ink-muted shrink-0 whitespace-nowrap">
+                <span>{activeProject.name}</span>
+                <span aria-hidden="true">/</span>
+                <span className="font-mono text-ink-secondary">
+                  {activeEnvironment === 'all' ? 'All environments' : activeEnvironment}
+                </span>
+              </div>
+            )}
+          </div>
         </header>
 
         <main

@@ -7,8 +7,14 @@ export type AlertConditionType =
   | 'error_rate'
   | 'error_count'
   | 'p95_latency'
+  | 'request_volume'
+  | 'issue_severity'
+  | 'dependency_failure'
+  | 'service_failure'
   | 'new_error_group'
   | 'resolved_error_reappeared';
+
+export type AlertPriorityLevel = 'low' | 'medium' | 'high' | 'critical';
 
 @Schema({
   timestamps: true,
@@ -35,12 +41,19 @@ export class AlertRule {
   @Prop({ required: true, trim: true, maxlength: 140 })
   name!: string;
 
+  @Prop({ type: String, default: null, trim: true, maxlength: 400 })
+  description!: string | null;
+
   @Prop({
     type: String,
     enum: [
       'error_rate',
       'error_count',
       'p95_latency',
+      'request_volume',
+      'issue_severity',
+      'dependency_failure',
+      'service_failure',
       'new_error_group',
       'resolved_error_reappeared',
     ],
@@ -51,6 +64,9 @@ export class AlertRule {
   @Prop({ type: Number, required: true, min: 0 })
   threshold!: number;
 
+  @Prop({ type: Number, required: true, min: 1, max: 100000, default: 1 })
+  minOccurrences!: number;
+
   @Prop({ type: Number, required: true, min: 1, max: 1440, default: 15 })
   evaluationWindowMinutes!: number;
 
@@ -60,6 +76,9 @@ export class AlertRule {
   @Prop({ type: String, default: null, trim: true, maxlength: 64 })
   environment!: string | null;
 
+  @Prop({ type: String, default: null, trim: true, maxlength: 120 })
+  serviceName!: string | null;
+
   @Prop({
     type: String,
     enum: ['info', 'warning', 'critical'],
@@ -67,6 +86,22 @@ export class AlertRule {
     default: 'warning',
   })
   severity!: AlertSeverity;
+
+  @Prop({
+    type: String,
+    enum: ['low', 'medium', 'high', 'critical'],
+    default: null,
+  })
+  priority!: AlertPriorityLevel | null;
+
+  @Prop({ type: Boolean, required: true, default: false })
+  escalationEnabled!: boolean;
+
+  @Prop({ type: Number, required: true, min: 1, max: 1440, default: 15 })
+  escalationAfterMinutes!: number;
+
+  @Prop({ type: String, default: null, trim: true, maxlength: 240 })
+  escalationPolicy!: string | null;
 
   @Prop({ type: Boolean, required: true, default: true })
   enabled!: boolean;
@@ -84,3 +119,4 @@ export class AlertRule {
 export const AlertRuleSchema = SchemaFactory.createForClass(AlertRule);
 AlertRuleSchema.index({ projectId: 1, enabled: 1 });
 AlertRuleSchema.index({ ownerId: 1, createdAt: -1 });
+

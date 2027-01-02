@@ -1,0 +1,81 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Ensure deployment.environment.name exists if an external library omits it
+  resource/defaults:
+    attributes:
+      - key: deployment.environment.name
+        value: "${env:DEFAULT_ENVIRONMENT}"
+        action: insert
+
+  # Defense-in-depth secret redaction before leaving your VPC
+  attributes/redact:
+    actions:
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.cookie
+        action: delete
+      - key: http.response.header.set_cookie
+        action: delete
+      - key: http.request.header.x-api-key
+        action: delete
+      - key: db.password
+        action: delete
+      - key: db.user
+        action: delete
+      - key: url.full
+        pattern: "(?i)(token|api_?key|password|secret|auth|sig|signature|code)=[^&#]+"
+        action: extract
+
+  batch:
+    timeout: 5s
+    send_batch_size: 100
+    send_batch_max_size: 256
+
+exporters:
+  otlphttp/ghostrequest:
+    endpoint: "${env:GHOST_REQUEST_ENDPOINT}/api/v1/otel"
+    encoding: json
+    headers:
+      x-api-key: "${env:GHOST_REQUEST_API_KEY}"
+    timeout: 10s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 120s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/defaults, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/defaults, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/defaults, attributes/redact, batch]
+      exporters: [otlphttp/ghostrequest]

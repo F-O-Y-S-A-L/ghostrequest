@@ -1,0 +1,157 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ghost-request-otel-collector-config
+  labels:
+    app.kubernetes.io/name: ghost-request-otel-collector
+    app.kubernetes.io/component: telemetry-collector
+data:
+  otel-collector-config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 512
+        spike_limit_mib: 128
+      attributes/redact:
+        actions:
+          - key: http.request.header.authorization
+            action: delete
+          - key: http.request.header.cookie
+            action: delete
+          - key: http.request.header.x-api-key
+            action: delete
+          - key: db.user
+            action: delete
+          - key: user.email
+            action: hash
+      k8sattributes:
+        extract:
+          metadata:
+            - k8s.pod.name
+            - k8s.namespace.name
+            - k8s.deployment.name
+      batch:
+        timeout: 5s
+        send_batch_size: 256
+    exporters:
+      otlphttp/ghostrequest:
+        endpoint: "${env:GHOST_REQUEST_ENDPOINT}/api/v1/otel"
+        encoding: json
+        headers:
+          x-api-key: "${env:GHOST_REQUEST_API_KEY}"
+        timeout: 10s
+        retry_on_failure:
+          enabled: true
+          initial_interval: 1s
+          max_interval: 30s
+    service:
+      extensions: [health_check]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, k8sattributes, attributes/redact, batch]
+          exporters: [otlphttp/ghostrequest]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, k8sattributes, attributes/redact, batch]
+          exporters: [otlphttp/ghostrequest]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, k8sattributes, attributes/redact, batch]
+          exporters: [otlphttp/ghostrequest]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ghost-request-otel-collector
+  labels:
+    app.kubernetes.io/name: ghost-request-otel-collector
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ghost-request-otel-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ghost-request-otel-collector
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.114.0
+          args: ["--config=/etc/otel/otel-collector-config.yaml"]
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: health
+              containerPort: 13133
+          envFrom:
+            - secretRef:
+                name: ghost-request-otel-secret
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: config
+          configMap:
+            name: ghost-request-otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ghost-request-otel-collector
+  labels:
+    app.kubernetes.io/name: ghost-request-otel-collector
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ghost-request-otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

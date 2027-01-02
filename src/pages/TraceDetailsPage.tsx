@@ -10,7 +10,9 @@ import { SkeletonRows } from '../components/ui/Skeleton';
 import { useClipboard } from '../hooks/useClipboard';
 import {
   ApiClientError,
+  logsApi,
   tracesApi,
+  type BackendLogEntry,
   type BackendSpan,
   type BackendTrace,
 } from '../services/apiClient';
@@ -27,7 +29,7 @@ interface TraceDetailsPageProps {
   onNavigate: (path: string) => void;
 }
 
-type InspectorTab = 'summary' | 'request' | 'response' | 'error' | 'metadata';
+type InspectorTab = 'summary' | 'request' | 'response' | 'error' | 'metadata' | 'logs';
 
 function previewToBackend(trace: Trace): { trace: BackendTrace; spans: BackendSpan[] } {
   const baseMs = new Date(trace.timestamp).getTime();
@@ -125,6 +127,7 @@ export function TraceDetailsPage({
 
   const [backendTrace, setBackendTrace] = useState<BackendTrace | null>(null);
   const [backendSpans, setBackendSpans] = useState<BackendSpan[]>([]);
+  const [traceLogs, setTraceLogs] = useState<BackendLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
@@ -139,9 +142,15 @@ export function TraceDetailsPage({
     setIsLoading(true);
     setError(null);
     try {
-      const res = await tracesApi.detail(projectId, traceId);
+      const [res, logsRes] = await Promise.all([
+        tracesApi.detail(projectId, traceId),
+        logsApi
+          .list({ projectId, traceId, limit: 50, sortOrder: 'asc' })
+          .catch(() => ({ items: [] as BackendLogEntry[] })),
+      ]);
       setBackendTrace(res.trace);
       setBackendSpans(res.spans);
+      setTraceLogs(logsRes.items);
       setSelectedSpanId((prev) => {
         if (prev && res.spans.some((s) => s.spanId === prev)) return prev;
         if (autoExpandErrors) {
@@ -386,7 +395,7 @@ export function TraceDetailsPage({
           className="w-full lg:w-[400px] xl:w-[440px] lg:shrink-0 border-t lg:border-t-0 lg:border-l border-line bg-canvas flex flex-col min-h-[260px] lg:min-h-0"
         >
           <div className="border-b border-line px-5 pt-3 shrink-0">
-            <SegmentedTabs<InspectorTab>
+            <SegmentedTabs
               ariaLabel="Span details tabs"
               variant="underline"
               size="sm"
@@ -398,6 +407,7 @@ export function TraceDetailsPage({
                 { id: 'response', label: 'Response' },
                 { id: 'error', label: 'Error', count: selectedSpan?.error ? 1 : undefined },
                 { id: 'metadata', label: 'Metadata' },
+                { id: 'logs', label: 'Logs', count: traceLogs.length || undefined },
               ]}
             />
           </div>
@@ -465,6 +475,56 @@ export function TraceDetailsPage({
               ) : (
                 <p className="text-ink-muted">No error recorded on this span.</p>
               )
+            ) : inspectorTab === 'logs' ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-ink-muted">
+                    {traceLogs.length} correlated log{traceLogs.length === 1 ? '' : 's'}
+                  </span>
+                  {isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/logs?traceId=${encodeURIComponent(backendTrace.traceId)}`)}
+                      className="text-[12px] font-medium text-accent hover:text-accent-hover cursor-pointer"
+                    >
+                      Open in Logs
+                    </button>
+                  )}
+                </div>
+                {traceLogs.length === 0 ? (
+                  <p className="text-ink-muted">No structured logs linked to this trace ID.</p>
+                ) : (
+                  <ul className="divide-y divide-line border-t border-b border-line">
+                    {traceLogs.map((log) => (
+                      <li key={log.id} className="py-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <span
+                            className={cn(
+                              'font-mono font-semibold uppercase',
+                              log.level === 'error'
+                                ? 'text-status-err'
+                                : log.level === 'warn'
+                                  ? 'text-status-warn'
+                                  : log.level === 'info'
+                                    ? 'text-accent'
+                                    : 'text-ink-muted',
+                            )}
+                          >
+                            {log.level}
+                          </span>
+                          <span className="font-mono text-ink-muted tabular-nums">
+                            {formatTimestamp(log.timestamp, timezone)}
+                          </span>
+                        </div>
+                        <p className="font-mono text-[12px] text-ink break-words">{log.message}</p>
+                        {log.requestId && (
+                          <p className="font-mono text-[11px] text-ink-muted">req: {log.requestId}</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             ) : selectedSpan.metadata && Object.keys(selectedSpan.metadata).length > 0 ? (
               <CodeBlock
                 language="json"

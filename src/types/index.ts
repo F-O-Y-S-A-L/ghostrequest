@@ -4,7 +4,9 @@ export type EnvironmentName = 'production' | 'staging' | 'development';
 
 export type ApiKeyStatus = 'active' | 'revoked';
 
-export type TraceTimeRange = '1h' | '24h' | '7d' | '30d';
+export type TraceTimeRange = '5m' | '15m' | '1h' | '24h' | '7d' | '30d' | 'custom';
+
+export type DashboardRefreshMode = 'realtime' | '10s' | '30s' | '60s' | 'off';
 
 export type StatusFilter = 'all' | '2xx' | '4xx' | '5xx';
 
@@ -19,7 +21,7 @@ export interface Project {
   name: string;
   slug: string;
   description: string;
-  framework: 'Express' | 'Fastify' | 'NestJS' | 'Node HTTP';
+  framework: 'Express' | 'Fastify' | 'NestJS' | 'Node HTTP' | 'OpenTelemetry';
   runtimeVersion: string;
   createdAt: string;
   environments: EnvironmentName[];
@@ -33,7 +35,7 @@ export interface ApiKey {
   id: string;
   projectId: string;
   name: string;
-  environment: EnvironmentName;
+  environment: EnvironmentName | null;
   prefix: string;
   lastFour: string;
   status: ApiKeyStatus;
@@ -119,6 +121,7 @@ export interface WorkspacePreferences {
   showPreviewData: boolean;
   timezone: 'UTC' | 'local';
   autoExpandErrors: boolean;
+  refreshMode: DashboardRefreshMode;
 }
 
 export type RoutePath =
@@ -128,8 +131,22 @@ export type RoutePath =
   | '/traces/:id'
   | '/errors'
   | '/errors/:id'
+  | '/issues'
+  | '/issues/:id'
+  | '/logs'
+  | '/monitoring'
+  | '/service-map'
   | '/analytics'
+  | '/operations'
   | '/alerts'
+  | '/incidents'
+  | '/releases'
+  | '/synthetics'
+  | '/slos'
+  | '/costs'
+  | '/dashboards'
+  | '/security'
+  | '/team'
   | '/projects'
   | '/projects/:id'
   | '/api-keys'

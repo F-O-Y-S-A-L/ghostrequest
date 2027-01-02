@@ -3,6 +3,7 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type ErrorGroupDocument = HydratedDocument<ErrorGroup>;
 export type ErrorGroupStatus = 'open' | 'resolved' | 'ignored';
+export type ErrorCategory = 'expected_http' | 'unexpected_app' | 'unknown';
 
 @Schema({
   timestamps: true,
@@ -56,6 +57,16 @@ export class ErrorGroup {
   })
   status!: ErrorGroupStatus;
 
+  @Prop({
+    type: String,
+    enum: ['expected_http', 'unexpected_app', 'unknown'],
+    default: 'unknown',
+  })
+  errorCategory!: ErrorCategory;
+
+  @Prop({ type: Number, default: null })
+  statusCode!: number | null;
+
   @Prop({ type: Date, required: true })
   firstSeenAt!: Date;
 
@@ -84,6 +95,7 @@ export class ErrorGroup {
 export const ErrorGroupSchema = SchemaFactory.createForClass(ErrorGroup);
 ErrorGroupSchema.index({ projectId: 1, fingerprint: 1 }, { unique: true });
 ErrorGroupSchema.index({ projectId: 1, status: 1, lastSeenAt: -1 });
+ErrorGroupSchema.index({ projectId: 1, errorCategory: 1, lastSeenAt: -1 });
 ErrorGroupSchema.index({ projectId: 1, affectedServices: 1, lastSeenAt: -1 });
 ErrorGroupSchema.index({ projectId: 1, affectedEnvironments: 1, lastSeenAt: -1 });
 ErrorGroupSchema.index({ projectId: 1, occurrenceCount: -1 });

@@ -11,6 +11,7 @@ import type {
 } from './dto/errors.dto.js';
 import { computeErrorFingerprint } from './error-fingerprint.util.js';
 import {
+  type ErrorCategory,
   ErrorGroup,
   ErrorGroupDocument,
   type ErrorGroupStatus,
@@ -33,6 +34,8 @@ export interface ErrorGroupView {
   affectedServices: string[];
   affectedEnvironments: string[];
   status: ErrorGroupStatus;
+  errorCategory: ErrorCategory;
+  statusCode: number | null;
   firstSeenAt: string;
   lastSeenAt: string;
   occurrenceCount: number;
@@ -52,11 +55,28 @@ export interface RecordErrorSpanInput {
   environment: string;
   operationName: string;
   occurredAt: Date;
+  eventType?: string;
+  statusCode?: number | null;
+  unhandled?: boolean;
   error: {
     name: string;
     message: string;
     stackTrace?: string;
   };
+}
+
+export function classifyErrorCategory(input: {
+  statusCode?: number | null;
+  unhandled?: boolean;
+  eventType?: string;
+}): ErrorCategory {
+  if (input.unhandled === true) return 'unexpected_app';
+  const code = input.statusCode;
+  if (typeof code === 'number' && Number.isFinite(code)) {
+    if (code >= 400 && code < 500) return 'expected_http';
+    if (code >= 500) return 'unexpected_app';
+  }
+  return 'unexpected_app';
 }
 
 export interface RecordErrorResult {
@@ -98,6 +118,8 @@ export class ErrorsService {
       affectedServices: doc.affectedServices ?? [],
       affectedEnvironments: doc.affectedEnvironments ?? [],
       status: doc.status,
+      errorCategory: doc.errorCategory ?? 'unknown',
+      statusCode: typeof doc.statusCode === 'number' ? doc.statusCode : null,
       firstSeenAt: doc.firstSeenAt.toISOString(),
       lastSeenAt: doc.lastSeenAt.toISOString(),
       occurrenceCount: doc.occurrenceCount,
@@ -128,6 +150,15 @@ export class ErrorsService {
     const title = `${input.error.name}: ${fp.normalizedMessage}`.slice(0, 512);
     const serviceName = input.serviceName.trim();
     const environment = input.environment.trim().toLowerCase();
+    const errorCategory = classifyErrorCategory({
+      statusCode: input.statusCode,
+      unhandled: input.unhandled,
+      eventType: input.eventType,
+    });
+    const statusCode =
+      typeof input.statusCode === 'number' && Number.isFinite(input.statusCode)
+        ? input.statusCode
+        : null;
 
     // Step 1: Upsert the ErrorGroup (retry once on concurrent E11000 upsert race)
     let group: ErrorGroupDocument | null = null;
@@ -156,6 +187,8 @@ export class ErrorsService {
           affectedServices: [serviceName],
           affectedEnvironments: [environment],
           status: 'open',
+          errorCategory,
+          statusCode,
           firstSeenAt: input.occurredAt,
           lastSeenAt: input.occurredAt,
           occurrenceCount: 0,
@@ -242,6 +275,16 @@ export class ErrorsService {
       if (input.error.stackTrace) {
         setFields.sampleStackTrace = input.error.stackTrace;
       }
+      if (statusCode !== null) {
+        setFields.statusCode = statusCode;
+      }
+    }
+    const existingCategory = group.errorCategory ?? 'unknown';
+    if (
+      existingCategory === 'unknown' ||
+      (existingCategory === 'expected_http' && errorCategory === 'unexpected_app')
+    ) {
+      setFields.errorCategory = errorCategory;
     }
     if (reopened) {
       setFields.status = 'open';
@@ -273,6 +316,9 @@ export class ErrorsService {
 
     if (query.status) {
       filter.status = query.status;
+    }
+    if (query.category) {
+      filter.errorCategory = query.category;
     }
     if (query.serviceName) {
       filter.affectedServices = query.serviceName.trim();
@@ -413,6 +459,69 @@ export class ErrorsService {
     }
     const saved = await group.save();
     return this.toView(saved);
+  }
+
+  async getOccurrences(
+    ownerId: string,
+    errorId: string,
+    query: ErrorTracesQueryDto,
+  ) {
+    const group = await this.assertOwnedGroup(ownerId, query.projectId, errorId);
+    const filter = { errorGroupId: group._id };
+    const skip = (query.page - 1) * query.limit;
+
+    const [occurrences, total] = await Promise.all([
+      this.occurrenceModel
+        .find(filter)
+        .sort({ occurredAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(query.limit)
+        .exec(),
+      this.occurrenceModel.countDocuments(filter).exec(),
+    ]);
+
+    const eventIds = occurrences.map((o) => o.eventId);
+    const spans =
+      eventIds.length > 0
+        ? await this.spanModel
+            .find({
+              projectId: group.projectId,
+              eventId: { $in: eventIds },
+            })
+            .select(
+              'eventId spanId traceId eventType operationName duration status request response error metadata',
+            )
+            .exec()
+        : [];
+
+    const spanByEventId = new Map(spans.map((s) => [s.eventId, s]));
+
+    return {
+      items: occurrences.map((o) => {
+        const sp = spanByEventId.get(o.eventId);
+        return {
+          eventId: o.eventId,
+          traceId: o.traceId,
+          spanId: sp?.spanId ?? null,
+          serviceName: o.serviceName,
+          environment: o.environment,
+          occurredAt: o.occurredAt.toISOString(),
+          eventType: sp?.eventType ?? null,
+          operationName: sp?.operationName ?? null,
+          duration: typeof sp?.duration === 'number' ? sp.duration : null,
+          request: sp?.request ?? null,
+          response: sp?.response ?? null,
+          error: sp?.error ?? null,
+          metadata: sp?.metadata ?? null,
+        };
+      }),
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / query.limit)),
+      },
+    };
   }
 
   async getAffectedTraces(

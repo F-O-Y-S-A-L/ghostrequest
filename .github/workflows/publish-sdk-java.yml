@@ -1,0 +1,99 @@
+name: Publish Java SDK to Maven Central
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, and verify clean consumer without publishing'
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags:
+      - 'sdk-java-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdk-java-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build, test, inspect JARs, and verify consumer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Test and package (main, sources, javadoc JARs)
+        working-directory: packages/sdk-java
+        run: |
+          mvn -B test
+          mvn -B package install -DskipTests
+          ls -la target/*.jar
+          jar tf target/ghost-request-sdk-*.jar | head -n 40
+      - name: Verify clean external Maven consumer project
+        run: |
+          VERSION=$(mvn -q -f packages/sdk-java/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+          WORKDIR="$RUNNER_TEMP/clean-java-consumer"
+          mkdir -p "$WORKDIR/src/main/java"
+          cat > "$WORKDIR/pom.xml" <<EOF
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example</groupId>
+            <artifactId>clean-consumer</artifactId>
+            <version>1.0.0</version>
+            <properties>
+              <maven.compiler.release>25</maven.compiler.release>
+            </properties>
+            <dependencies>
+              <dependency>
+                <groupId>io.ghostrequest</groupId>
+                <artifactId>ghost-request-sdk</artifactId>
+                <version>${VERSION}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          EOF
+          cat > "$WORKDIR/src/main/java/Main.java" <<'EOF'
+          import io.ghostrequest.GhostRequestClient;
+
+          public class Main {
+              public static void main(String[] args) {
+                  var ctx = GhostRequestClient.parseTraceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+                  if (ctx.isEmpty()) throw new RuntimeException("parse failed");
+                  System.out.println("CLEAN_JAVA_CONSUMER_OK " + ctx.get().traceId());
+              }
+          }
+          EOF
+          mvn -B -f "$WORKDIR/pom.xml" compile
+
+  publish:
+    name: Publish to Maven Central
+    needs: build-and-verify
+    if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: GPG_PASSPHRASE
+      - name: Deploy signed bundle via Sonatype Central Portal
+        working-directory: packages/sdk-java
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: mvn -B -Prelease deploy -DskipTests

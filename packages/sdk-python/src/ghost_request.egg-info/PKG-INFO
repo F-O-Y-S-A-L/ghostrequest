@@ -1,0 +1,82 @@
+Metadata-Version: 2.4
+Name: ghost-request
+Version: 0.1.0b1
+Summary: Official Python SDK for Ghost Request telemetry, distributed tracing, and error monitoring.
+Author: Ghost Request
+License: MIT
+Keywords: ghost-request,observability,telemetry,tracing,opentelemetry,wsgi,asgi,django,flask,fastapi
+Classifier: Development Status :: 4 - Beta
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: System :: Monitoring
+Classifier: Typing :: Typed
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
+Dynamic: license-file
+
+# Ghost Request Python SDK (`ghost-request`)
+
+Official Python SDK for Ghost Request telemetry, distributed tracing, structured logs, and exception reporting. Zero mandatory third-party runtime dependencies (Python `>=3.9`).
+
+> **Full Guide**: [`docs/sdk-guides/python.md`](../../docs/sdk-guides/python.md) · **Distribution status**: `0.1.0b1` (not yet published to PyPI; unit tests verified locally).
+
+## Installation
+
+```bash
+# Public beta release on PyPI (once published)
+pip install --pre ghost-request
+# Or pin exact beta version:
+pip install ghost-request==0.1.0b1
+```
+
+For local wheel testing prior to PyPI publication:
+
+```bash
+python3 -m pip install build
+python3 -m build packages/sdk-python
+pip install packages/sdk-python/dist/ghost_request-0.1.0b1-py3-none-any.whl
+```
+
+## Quickstart
+
+```python
+import os
+from ghost_request import GhostRequestClient, GhostRequestConfig
+
+client = GhostRequestClient(
+    GhostRequestConfig(
+        api_key=os.environ["GHOST_REQUEST_API_KEY"],
+        service_name="orders-api",
+        environment="production",
+        endpoint=os.environ.get("GHOST_REQUEST_ENDPOINT", "https://ghostrequest-backend.vercel.app"),
+    )
+)
+
+with client.start_span("orders.create", metadata={"cartId": "c_42"}):
+    client.capture_log("info", "Order persisted")
+
+client.shutdown()
+```
+
+## WSGI / ASGI Auto-Instrumentation
+
+- **Django / Flask / Gunicorn**: wrap your app with `GhostRequestWSGIMiddleware(app, client)`.
+- **FastAPI / Starlette / Uvicorn**: wrap your app with `GhostRequestASGIMiddleware(app, client)`.
+
+Both parse incoming W3C `traceparent` headers and record HTTP method, route, status code, duration, and unhandled exceptions while redacting sensitive URL query parameters.
+
+## Run Tests
+
+```bash
+PYTHONPATH=packages/sdk-python/src python3 -m unittest discover -s packages/sdk-python/tests -v
+```

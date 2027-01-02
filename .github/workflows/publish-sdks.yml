@@ -1,0 +1,225 @@
+name: Publish SDKs to NPM
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'SDK package to verify and publish'
+        type: choice
+        required: true
+        default: 'both'
+        options:
+          - node
+          - web
+          - both
+      dist_tag:
+        description: 'NPM dist-tag (prerelease versions are blocked on latest)'
+        type: choice
+        required: true
+        default: 'beta'
+        options:
+          - beta
+          - latest
+      dry_run:
+        description: 'Validate and run npm publish --dry-run without publishing'
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags:
+      - 'sdk-node-v*'
+      - 'sdk-web-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-sdks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify & Pack (${{ matrix.sdk.dir }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        sdk:
+          - name: '@ghost-request/node'
+            key: node
+            dir: packages/sdk-node
+            test_cmd: 'npm run test:unit'
+          - name: '@ghost-request/web'
+            key: web
+            dir: packages/sdk-web
+            test_cmd: 'npm test'
+    steps:
+      - name: Check if selected
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PKG: ${{ inputs.package }}
+          SDK_KEY: ${{ matrix.sdk.key }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [[ "$REF_NAME" == "sdk-${SDK_KEY}-v"* ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [ "$INPUT_PKG" = "both" ] || [ "$INPUT_PKG" = "$SDK_KEY" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.select.outputs.run == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.select.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.sdk.dir }}/package-lock.json
+
+      - name: Install, typecheck, build, test, and pack
+        if: steps.select.outputs.run == 'true'
+        working-directory: ${{ matrix.sdk.dir }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          ${{ matrix.sdk.test_cmd }}
+          npm pack --dry-run
+          mkdir -p "$RUNNER_TEMP/tarballs"
+          npm pack --pack-destination "$RUNNER_TEMP/tarballs"
+
+      - name: Verify tarball in clean external project
+        if: steps.select.outputs.run == 'true'
+        env:
+          SDK_KEY: ${{ matrix.sdk.key }}
+          SDK_NAME: ${{ matrix.sdk.name }}
+        run: |
+          TGZ=$(ls "$RUNNER_TEMP"/tarballs/*.tgz | head -n 1)
+          WORKDIR="$RUNNER_TEMP/clean-$SDK_KEY"
+          mkdir -p "$WORKDIR"
+          cd "$WORKDIR"
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --no-audit --no-fund "$TGZ"
+          if [ "$SDK_KEY" = "node" ]; then
+            npm install -D --no-audit --no-fund typescript @types/node
+            node --input-type=module -e "import { GhostRequest } from '@ghost-request/node'; import { ghostExpressMiddleware } from '@ghost-request/node/express'; import { registerGhostFastifyHooks } from '@ghost-request/node/fastify'; import { withGhostRequestRoute } from '@ghost-request/node/fetch'; import { GhostRequestLifecycle } from '@ghost-request/node/nestjs'; if (!GhostRequest || !ghostExpressMiddleware || !registerGhostFastifyHooks || !withGhostRequestRoute || !GhostRequestLifecycle) process.exit(1);"
+            printf '{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"skipLibCheck":true},"include":["check.ts"]}\n' > tsconfig.json
+            printf "import { GhostRequest } from '@ghost-request/node';\nimport { ghostExpressMiddleware } from '@ghost-request/node/express';\nimport { registerGhostFastifyHooks } from '@ghost-request/node/fastify';\nimport { withGhostRequestRoute } from '@ghost-request/node/fetch';\nimport { GhostRequestLifecycle } from '@ghost-request/node/nestjs';\nexport const refs = [GhostRequest, ghostExpressMiddleware, registerGhostFastifyHooks, withGhostRequestRoute, GhostRequestLifecycle];\n" > check.ts
+          else
+            npm install -D --no-audit --no-fund typescript
+            node --input-type=module -e "import { GhostRequestWeb, sanitizeBrowserUrl } from '@ghost-request/web'; if (!GhostRequestWeb || !sanitizeBrowserUrl) process.exit(1);"
+            printf '{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","lib":["ES2022","DOM"],"strict":true,"skipLibCheck":true},"include":["check.ts"]}\n' > tsconfig.json
+            printf "import { GhostRequestWeb, sanitizeBrowserUrl } from '@ghost-request/web';\nexport const refs = [GhostRequestWeb, sanitizeBrowserUrl];\n" > check.ts
+          fi
+          npx tsc --noEmit
+
+  publish:
+    name: Publish (${{ matrix.sdk.name }})
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        sdk:
+          - name: '@ghost-request/node'
+            key: node
+            dir: packages/sdk-node
+          - name: '@ghost-request/web'
+            key: web
+            dir: packages/sdk-web
+    steps:
+      - name: Check if selected
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PKG: ${{ inputs.package }}
+          SDK_KEY: ${{ matrix.sdk.key }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [[ "$REF_NAME" == "sdk-${SDK_KEY}-v"* ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [ "$INPUT_PKG" = "both" ] || [ "$INPUT_PKG" = "$SDK_KEY" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.select.outputs.run == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.select.outputs.run == 'true'
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+          cache-dependency-path: ${{ matrix.sdk.dir }}/package-lock.json
+
+      - name: Build and verify release version safety
+        id: release
+        if: steps.select.outputs.run == 'true'
+        working-directory: ${{ matrix.sdk.dir }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SDK_KEY: ${{ matrix.sdk.key }}
+          INPUT_TAG: ${{ inputs.dist_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG_VERSION="${REF_NAME#sdk-${SDK_KEY}-v}"
+            if [ "$TAG_VERSION" != "$VERSION" ]; then
+              echo "Tag version ($TAG_VERSION) does not match package.json version ($VERSION)" >&2
+              exit 1
+            fi
+            if [[ "$VERSION" == *-* ]]; then
+              DIST_TAG="beta"
+            else
+              DIST_TAG="latest"
+            fi
+            IS_DRY="false"
+          else
+            DIST_TAG="${INPUT_TAG:-beta}"
+            IS_DRY="${DRY_RUN:-true}"
+          fi
+          if [[ "$VERSION" == *-* && "$DIST_TAG" == "latest" ]]; then
+            echo "Refusing to publish prerelease version ($VERSION) under dist-tag 'latest'." >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+          echo "is_dry=$IS_DRY" >> "$GITHUB_OUTPUT"
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Publish to NPM
+        if: steps.select.outputs.run == 'true'
+        working-directory: ${{ matrix.sdk.dir }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+          IS_DRY: ${{ steps.release.outputs.is_dry }}
+        run: |
+          if [ "$IS_DRY" = "true" ]; then
+            npm publish --access public --tag "$DIST_TAG" --dry-run
+          else
+            npm publish --access public --provenance --tag "$DIST_TAG"
+          fi

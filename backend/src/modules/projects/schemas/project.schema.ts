@@ -37,6 +37,15 @@ export class Project {
   })
   ownerId!: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'Organization', default: null, index: true })
+  organizationId!: Types.ObjectId | null;
+
+  @Prop({
+    type: [String],
+    default: () => ['production', 'staging', 'development'],
+  })
+  environments!: string[];
+
   @Prop({
     type: String,
     enum: ['active', 'archived'],
@@ -61,3 +70,4 @@ export class Project {
 export const ProjectSchema = SchemaFactory.createForClass(Project);
 ProjectSchema.index({ ownerId: 1, status: 1, createdAt: -1 });
 ProjectSchema.index({ ownerId: 1, slug: 1 }, { unique: true });
+ProjectSchema.index({ organizationId: 1, status: 1, createdAt: -1 });

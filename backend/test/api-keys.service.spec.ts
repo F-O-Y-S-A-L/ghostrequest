@@ -157,4 +157,46 @@ describe('ApiKeysService', () => {
     expect(revoked.revokedAt).toBeTruthy();
     expect(activeDoc.save).toHaveBeenCalled();
   });
+
+  it('persists explicit environment and preserves it on rotation; leaves unspecified legacy keys null', async () => {
+    projectsService.assertOwnedProject.mockResolvedValue({
+      _id: projectId,
+      ownerId: new Types.ObjectId(ownerA),
+      status: 'active',
+    } as never);
+
+    const stagingCreated = await service.generate(ownerA, projectId.toString(), {
+      name: 'Staging Key',
+      environment: 'staging',
+    });
+    expect(stagingCreated.apiKey.environment).toBe('staging');
+    expect(lastSavedDoc?.environment).toBe('staging');
+
+    const legacyCreated = await service.generate(ownerA, projectId.toString(), {
+      name: 'Legacy Unscoped Key',
+    });
+    expect(legacyCreated.apiKey.environment).toBeNull();
+    expect(lastSavedDoc?.environment).toBeNull();
+
+    const existingStaging = {
+      _id: keyId,
+      projectId,
+      ownerId: new Types.ObjectId(ownerA),
+      name: 'Staging Key',
+      environment: 'staging',
+      prefix: 'gr_abcd1234',
+      lastFour: '9z1x',
+      status: 'active',
+      lastUsedAt: null,
+      revokedAt: null,
+      createdAt: new Date(),
+      save: jest.fn(async function (this: unknown) {
+        return this;
+      }),
+    };
+    mockApiKeyModel.findOne.mockReturnValue({ exec: async () => existingStaging });
+    const rotated = await service.rotate(ownerA, projectId.toString(), keyId.toString());
+    expect(rotated.revokedKey.environment).toBe('staging');
+    expect(rotated.newKey.apiKey.environment).toBe('staging');
+  });
 });

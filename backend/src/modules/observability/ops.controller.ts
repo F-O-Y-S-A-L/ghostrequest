@@ -1,7 +1,7 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection } from '@nestjs/mongoose';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiForbiddenResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Connection } from 'mongoose';
 import { Types } from 'mongoose';
 import type { AppConfig } from '../../config/app.config.js';
@@ -27,9 +27,29 @@ export class OpsController {
     this.appConfig = this.configService.getOrThrow<AppConfig>('app');
   }
 
+  private assertPlatformAdmin(user: AuthenticatedUser): void {
+    const normalizedEmail = (user.email ?? '').trim().toLowerCase();
+    const isAdmin =
+      normalizedEmail.length > 0 &&
+      this.appConfig.betaAdminEmails.length > 0 &&
+      this.appConfig.betaAdminEmails.includes(normalizedEmail);
+    if (!isAdmin) {
+      throw new ForbiddenException(
+        'Platform administrator access is required to view instance operational metrics.',
+      );
+    }
+  }
+
   @Get('metrics')
-  @ApiOperation({ summary: 'Get operational metrics snapshot (JWT-protected)' })
-  getMetrics() {
+  @ApiOperation({
+    summary:
+      'Get per-instance operational metrics snapshot (platform administrators only)',
+  })
+  @ApiForbiddenResponse({
+    description: 'Platform administrator access is required.',
+  })
+  getMetrics(@CurrentUser() user: AuthenticatedUser) {
+    this.assertPlatformAdmin(user);
     return this.metricsService.getSnapshot();
   }
 

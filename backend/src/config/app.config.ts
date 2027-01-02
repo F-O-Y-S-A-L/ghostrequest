@@ -63,6 +63,17 @@ export interface AppConfig {
   deletionWorkerBatchSize: number;
   deletionWorkerLockTtlMs: number;
   cronSecret?: string;
+  aiProvider?: string;
+  aiModel?: string;
+  geminiApiKey?: string;
+  aiRequestTimeoutMs?: number;
+  aiMaxRetries?: number;
+  aiMaxInputChars?: number;
+  aiThinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  webhookEncryptionKey?: string;
+  webhookTimeoutMs?: number;
+  webhookMaxRetries?: number;
+  alertEscalationEnabled?: boolean;
 }
 
 const parsePositiveInt = (
@@ -124,23 +135,66 @@ const hasExplicitMongoDbName = (uri: string): boolean => {
   return afterScheme.slice(slashIdx + 1).trim().length > 0;
 };
 
-const parseOptionalHttpUrl = (raw: string | undefined, name: string): string | undefined => {
+const parseOptionalHttpUrl = (
+  raw: string | undefined,
+  name: string,
+  isProd = false,
+): string | undefined => {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
+  let parsed: URL;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error(`${name} must use http:// or https:// protocol.`);
-    }
-    return trimmed
-      .replace(/\/+$/, '')
-      .replace(/(\/auth\/callback)+$/i, '/auth/callback');
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('must use http://')) {
-      throw err;
-    }
+    parsed = new URL(trimmed);
+  } catch {
     throw new Error(`${name} must be a valid absolute URL.`);
   }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${name} must use http:// or https:// protocol.`);
+  }
+  if (isProd) {
+    if (parsed.username || parsed.password) {
+      throw new Error(`${name} must not contain embedded credentials in production.`);
+    }
+    if (isDisallowedProdHostname(parsed.hostname)) {
+      throw new Error(
+        `${name} must be a public non-localhost URL in production (received "${parsed.hostname}").`,
+      );
+    }
+  }
+  return trimmed
+    .replace(/\/+$/, '')
+    .replace(/(\/auth\/callback)+$/i, '/auth/callback');
+};
+
+const isDisallowedProdHostname = (hostname: string): boolean => {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const parseRequiredHttpUrl = (
@@ -156,18 +210,26 @@ const parseRequiredHttpUrl = (
     }
     return devFallback;
   }
+  let parsed: URL;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error(`${name} must use http:// or https:// protocol.`);
-    }
-    return trimmed.replace(/\/+$/, '');
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('must use http://')) {
-      throw err;
-    }
+    parsed = new URL(trimmed);
+  } catch {
     throw new Error(`${name} must be a valid absolute URL.`);
   }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${name} must use http:// or https:// protocol.`);
+  }
+  if (isProd) {
+    if (parsed.username || parsed.password) {
+      throw new Error(`${name} must not contain embedded credentials in production.`);
+    }
+    if (isDisallowedProdHostname(parsed.hostname)) {
+      throw new Error(
+        `${name} must be a public non-localhost URL in production (received "${parsed.hostname}").`,
+      );
+    }
+  }
+  return trimmed.replace(/\/+$/, '');
 };
 
 export function loadAppConfig(): { app: AppConfig } {
@@ -307,6 +369,7 @@ export function loadAppConfig(): { app: AppConfig } {
       oauthCallbackUrl: parseOptionalHttpUrl(
         process.env.OAUTH_CALLBACK_URL,
         'OAUTH_CALLBACK_URL',
+        isProd,
       ),
       googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || undefined,
       googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined,
@@ -370,6 +433,36 @@ export function loadAppConfig(): { app: AppConfig } {
       deletionWorkerLockTtlMs:
         parsePositiveInt(process.env.DELETION_WORKER_LOCK_TTL_MINUTES, 10, 1, 120) * 60_000,
       cronSecret: process.env.CRON_SECRET?.trim() || undefined,
+      aiProvider: (process.env.AI_PROVIDER?.trim() || 'gemini').toLowerCase(),
+      aiModel: process.env.AI_MODEL?.trim() || 'gemini-helium',
+      geminiApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
+      aiRequestTimeoutMs: parsePositiveInt(
+        process.env.AI_REQUEST_TIMEOUT_MS,
+        30_000,
+        2_000,
+        120_000,
+      ),
+      aiMaxRetries: parsePositiveInt(process.env.AI_MAX_RETRIES, 2, 0, 5),
+      aiMaxInputChars: parsePositiveInt(
+        process.env.AI_MAX_INPUT_CHARS,
+        24_000,
+        2_000,
+        100_000,
+      ),
+      aiThinkingLevel: ((): 'minimal' | 'low' | 'medium' | 'high' => {
+        const raw = process.env.AI_THINKING_LEVEL?.trim().toLowerCase();
+        if (raw === 'minimal' || raw === 'low' || raw === 'medium' || raw === 'high') {
+          return raw;
+        }
+        return 'medium';
+      })(),
+      webhookEncryptionKey: process.env.WEBHOOK_ENCRYPTION_KEY?.trim() || undefined,
+      webhookTimeoutMs: parsePositiveInt(process.env.WEBHOOK_TIMEOUT_MS, 8000, 1000, 30_000),
+      webhookMaxRetries: parsePositiveInt(process.env.WEBHOOK_MAX_RETRIES, 3, 1, 5),
+      alertEscalationEnabled:
+        process.env.ALERT_ESCALATION_ENABLED !== undefined
+          ? process.env.ALERT_ESCALATION_ENABLED === 'true'
+          : true,
     },
   };
 }
