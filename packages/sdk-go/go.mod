@@ -1,3 +1,2 @@
-module github.com/ghost-request/sdk-go
-
+module github.com/F-O-Y-S-A-L/ghostrequest/packages/sdk-go
 go 1.22
