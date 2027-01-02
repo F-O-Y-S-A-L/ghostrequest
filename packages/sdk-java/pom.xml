@@ -1,22 +1,19 @@
+
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.ghostrequest</groupId>
+  <!-- Maven Central verified namespace -->
+  <groupId>io.github.f-o-y-s-a-l</groupId>
   <artifactId>ghost-request-sdk</artifactId>
   <version>0.1.0-beta.1</version>
   <packaging>jar</packaging>
 
   <name>GhostRequest Java SDK</name>
   <description>Zero-runtime-dependency Java 25+ SDK for Ghost Request exporting OTLP/HTTP JSON traces with W3C traceparent propagation.</description>
-
-  <!--
-    Before publishing to Maven Central (Sonatype Central Portal), add the verified:
-    - <url>https://...</url>
-    - <developers><developer>...</developer></developers>
-    - <scm><connection>...</connection><developerConnection>...</developerConnection><url>...</url></scm>
-  -->
+  <url>https://github.com/F-O-Y-S-A-L/ghostrequest</url>
 
   <licenses>
     <license>
@@ -25,6 +22,20 @@
       <distribution>repo</distribution>
     </license>
   </licenses>
+
+  <developers>
+    <developer>
+      <id>F-O-Y-S-A-L</id>
+      <name>Foysal Ali</name>
+      <url>https://github.com/F-O-Y-S-A-L</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:git://github.com/F-O-Y-S-A-L/ghostrequest.git</connection>
+    <developerConnection>scm:git:ssh://github.com/F-O-Y-S-A-L/ghostrequest.git</developerConnection>
+    <url>https://github.com/F-O-Y-S-A-L/ghostrequest</url>
+  </scm>
 
   <properties>
     <maven.compiler.release>25</maven.compiler.release>
@@ -52,11 +63,13 @@
           <release>25</release>
         </configuration>
       </plugin>
+
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.2.5</version>
       </plugin>
+
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-source-plugin</artifactId>
@@ -70,6 +83,7 @@
           </execution>
         </executions>
       </plugin>
+
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-javadoc-plugin</artifactId>
@@ -105,17 +119,20 @@
               </execution>
             </executions>
           </plugin>
+
           <plugin>
             <groupId>org.sonatype.central</groupId>
             <artifactId>central-publishing-maven-plugin</artifactId>
-            <version>0.7.0</version>
+            <version>0.12.0</version>
             <extensions>true</extensions>
             <configuration>
               <publishingServerId>central</publishingServerId>
+              <autoPublish>false</autoPublish>
             </configuration>
           </plugin>
         </plugins>
       </build>
     </profile>
   </profiles>
+
 </project>
